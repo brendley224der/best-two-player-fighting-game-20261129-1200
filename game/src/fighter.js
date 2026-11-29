@@ -101,14 +101,17 @@ export function createFighter(index, name, colors, x) {
     me.meter = Math.min(FIGHTER.maxMeter, me.meter + amount);
   }
 
-  function takeHit(name, fromX) {
+  /** The chip a blocked hit deals, and the stun that follows it. */
+  function absorbHit(name) {
+    me.hp = Math.max(0, me.hp - CHIP_DAMAGE);
+    me.blockStun = BLOCKSTUN;
+    gainMeter(FIGHTER.meterPerHitTaken);
+    return { blocked: true, damage: CHIP_DAMAGE };
+  }
+
+  /** A clean hit: damage, stun, knockback, and a launch for uppercuts. */
+  function sufferHit(name, fromX) {
     const m = MOVES[name];
-    if (isBlocking()) {
-      me.hp = Math.max(0, me.hp - CHIP_DAMAGE);
-      me.blockStun = BLOCKSTUN;
-      gainMeter(FIGHTER.meterPerHitTaken);
-      return { blocked: true, damage: CHIP_DAMAGE };
-    }
     me.hp = Math.max(0, me.hp - m.damage);
     me.hitStun = HITSTUN[name];
     me.state = STATE_HIT;
@@ -120,6 +123,11 @@ export function createFighter(index, name, colors, x) {
     }
     gainMeter(FIGHTER.meterPerHitTaken);
     return { blocked: false, damage: m.damage };
+  }
+
+  function takeHit(name, fromX) {
+    if (isBlocking()) return absorbHit(name);
+    return sufferHit(name, fromX);
   }
 
   function knockOut() {

@@ -196,27 +196,45 @@ export function createWorld(random) {
       const defender = fighters[1 - i];
       if (attacker.state !== 'attack' || !attacker.move || attacker.hasHit) continue;
       const box = attacker.attackBox();
-      if (!box) continue;
-      if (!rectsHit(box, defender.hurtBox())) continue;
-      attacker.hasHit = true;
-      attacker.attackFlash = 0.12;
-      const result = defender.takeHit(attacker.move, attacker.x);
-      const m = MOVES[attacker.move];
-      attacker.meter = Math.min(FIGHTER.maxMeter, attacker.meter + m.meter);
-      const hitX = defender.x - defender.facing * 20;
-      const hitY = defender.y + 70;
-      if (result.blocked) {
-        events |= EVENT_BLOCK;
-        burst(hitX, hitY, '#9fb7d8', 8, 220);
-      } else {
-        events |= EVENT_HIT;
-        burst(hitX, hitY, '#ffe9a8', 16, 380);
-        const heavy = attacker.move === 'kick' || attacker.move === 'uppercut';
-        state.shake = heavy ? 9 : 5;
-        if (defender.hp <= 0) events |= EVENT_KO;
-      }
+      if (!box || !rectsHit(box, defender.hurtBox())) continue;
+      events |= landHit(attacker, defender, attacker.move, attacker.x);
     }
     return events;
+  }
+
+  /**
+   * One hit landing: mark the swing spent, deal the damage, build the
+   * attacker's meter, and burst sparks at the impact point. Returns the
+   * event flags the hit raises.
+   */
+  function landHit(attacker, defender, moveName, fromX) {
+    attacker.hasHit = true;
+    attacker.attackFlash = 0.12;
+    const result = defender.takeHit(moveName, fromX);
+    const m = MOVES[moveName];
+    attacker.meter = Math.min(FIGHTER.maxMeter, attacker.meter + m.meter);
+    const hitX = defender.x - defender.facing * 20;
+    const hitY = defender.y + 70;
+    if (result.blocked) {
+      burst(hitX, hitY, '#9fb7d8', 8, 220);
+      return EVENT_BLOCK;
+    }
+    burst(hitX, hitY, '#ffe9a8', 16, 380);
+    const heavy = moveName === 'kick' || moveName === 'uppercut';
+    state.shake = heavy ? 9 : 5;
+    return EVENT_HIT | (defender.hp <= 0 ? EVENT_KO : 0);
+  }
+
+  /** A fireball landing: no meter for its owner, a lighter burst. */
+  function landProjectile(p, defender) {
+    const result = defender.takeHit('fireball', p.x - Math.sign(p.vx) * 100);
+    if (result.blocked) {
+      burst(p.x, p.y, '#9fb7d8', 8, 220);
+      return EVENT_BLOCK;
+    }
+    burst(p.x, p.y, '#ffe9a8', 14, 340);
+    state.shake = 6;
+    return EVENT_HIT | (defender.hp <= 0 ? EVENT_KO : 0);
   }
 
   /** Move every fireball and test it against the fighter it can hit. */
@@ -234,16 +252,7 @@ export function createWorld(random) {
       const box = { x: p.x - p.radius, y: p.y - p.radius, width: p.radius * 2, height: p.radius * 2 };
       if (!rectsHit(box, defender.hurtBox())) continue;
       projectiles.splice(i, 1);
-      const result = defender.takeHit('fireball', p.x - Math.sign(p.vx) * 100);
-      if (result.blocked) {
-        events |= EVENT_BLOCK;
-        burst(p.x, p.y, '#9fb7d8', 8, 220);
-      } else {
-        events |= EVENT_HIT;
-        burst(p.x, p.y, '#ffe9a8', 14, 340);
-        state.shake = 6;
-        if (defender.hp <= 0) events |= EVENT_KO;
-      }
+      events |= landProjectile(p, defender);
     }
     return events;
   }

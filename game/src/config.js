@@ -35,28 +35,17 @@ export const FIGHTER = {
  * The four moves. Each one lists its startup, active and recovery frames
  * at 60fps, its reach in pixels, and what a clean hit does: damage,
  * knockback, launch, and the meter it builds for the attacker.
+ *
+ * jab — a fast straight punch, short reach, small damage.
+ * kick — a roundhouse: slow to start, long reach, heavy knockback.
+ * uppercut — an anti-air rising punch that launches the foe.
+ * fireball — a projectile that crosses the whole arena; costs 30 meter.
  */
 export const MOVES = {
-  jab: {
-    startup: 5, active: 4, recovery: 9,
-    reach: 84, damage: 4, knockback: 60, launch: 0,
-    height: 'mid', meter: 6,
-  },
-  kick: {
-    startup: 11, active: 5, recovery: 16,
-    reach: 138, damage: 8, knockback: 260, launch: 0,
-    height: 'mid', meter: 9,
-  },
-  uppercut: {
-    startup: 9, active: 6, recovery: 20,
-    reach: 76, damage: 11, knockback: 140, launch: 560,
-    height: 'high', meter: 12,
-  },
-  fireball: {
-    startup: 14, active: 1, recovery: 22,
-    reach: 0, damage: 9, knockback: 180, launch: 0,
-    height: 'mid', meter: 0,
-  },
+  jab:       { startup: 5,  active: 4, recovery: 9,  reach: 84,  damage: 4,  knockback: 60,  launch: 0,   height: 'mid',  meter: 6 },
+  kick:      { startup: 11, active: 5, recovery: 16, reach: 138, damage: 8,  knockback: 260, launch: 0,   height: 'mid',  meter: 9 },
+  uppercut:  { startup: 9,  active: 6, recovery: 20, reach: 76,  damage: 11, knockback: 140, launch: 560, height: 'high', meter: 12 },
+  fireball:  { startup: 14, active: 1, recovery: 22, reach: 0,   damage: 9,  knockback: 180, launch: 0,   height: 'mid',  meter: 0 },
 };
 
 /** Fireball flight: speed in px/s, radius, and lifetime. */
@@ -81,6 +70,7 @@ export const BLOCKSTUN = 0.16;
 export const CHIP_DAMAGE = 1;
 
 export const PALETTE = {
+  // Backdrop and arena.
   backdrop: '#171019',
   skyTop: '#2b1a3d',
   skyMid: '#7a2e4a',
@@ -92,16 +82,19 @@ export const PALETTE = {
   groundLine: '#3d2c40',
   pillar: '#1d1420',
   pillarTrim: '#c94f38',
+  // Interface.
   panel: 'rgba(16, 10, 18, 0.88)',
   text: '#f5ead9',
   muted: '#b9a3b0',
   gold: '#f2c94c',
+  // Fighters.
   kira: '#e5484d',
   kiraDark: '#8f1d2c',
   kiraAccent: '#ffb03a',
   volt: '#3fa7ff',
   voltDark: '#144a8f',
   voltAccent: '#7ef0e0',
+  // Bars and sparks.
   hpFull: '#7ddc5f',
   hpMid: '#f2c94c',
   hpLow: '#e5484d',

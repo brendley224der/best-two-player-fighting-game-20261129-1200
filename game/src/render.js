@@ -1,7 +1,9 @@
 // Drawing only: the world's state and the current screen in, pixels out.
 // The 1280x720 arena is scaled to fit the window and centred. Fighters are
 // drawn as articulated figures whose limbs follow their move state, so a
-// jab, a kick and an uppercut each read at a glance.
+// jab, a kick and an uppercut each read at a glance. Every position below
+// comes from the layout constants at the top, so the picture is tuned in
+// one place.
 import { FIELD, FIGHTER, FONT, MOVES, PALETTE } from './config.js';
 import { STATE_ATTACK, STATE_BLOCK, STATE_HIT, STATE_KO, STATE_WALK, STATE_WIN } from './fighter.js';
 import { PHASE_FIGHT, PHASE_INTRO, PHASE_MATCH_END, PHASE_ROUND_END } from './world.js';
@@ -11,12 +13,71 @@ export const SCREEN_PLAY = 'play';
 export const SCREEN_PAUSED = 'paused';
 export const SCREEN_OVER = 'over';
 
-/** Health bar size and meter bar size. */
-const HP = { width: 520, height: 26 };
-const METER = { width: 300, height: 10 };
+/** Layout of the HUD: health bars, timer ring, meter bars, footer. */
+const HUD = {
+  top: 26,
+  hpWidth: 520,
+  hpHeight: 26,
+  hpInset: 34,
+  pipY: 22,
+  pipGap: 22,
+  pipR: 7,
+  timerR: 34,
+  meterWidth: 300,
+  meterHeight: 10,
+  meterY: FIELD.height - 46,
+  footerY: FIELD.height - 12,
+};
 
-/** Title-screen mode buttons: width, height, top edge. */
-const BUTTONS = { width: 300, height: 64, top: 470 };
+/** Layout of the title screen: logo, buttons, control lines. */
+const TITLE = {
+  logoY: 128,
+  taglineY: 168,
+  buttonWidth: 300,
+  buttonHeight: 64,
+  buttonTop: 470,
+  controlsY: 580,
+  controlsY2: 608,
+  rulesY: 648,
+  bestY: 686,
+};
+
+/** Layout of the arena backdrop: sun, ridges, pillars, ground seam. */
+const ARENA = {
+  sunX: 640,
+  sunY: 330,
+  sunR: 92,
+  haloR: 130,
+  pillars: [58, 1222],
+  pillarTop: 300,
+  pillarW: 28,
+  trimW: 68,
+  trimH: 16,
+  bandY: 380,
+  bandW: 52,
+  bandH: 10,
+  plankGap: 160,
+  plankW: 80,
+  plankH: 3,
+  plankY: 30,
+};
+
+/** Body proportions of a fighter, in pixels. */
+const BODY = {
+  halfWidth: 20,
+  torsoTop: 44,
+  hipDrop: 62,
+  headR: 17,
+  headDrop: 26,
+  hairDrop: 4,
+  bandH: 5,
+  eyeR: 2.4,
+  legW: 13,
+  armW: 11,
+  gloveR: 9,
+  shadowRX: 46,
+  shadowRY: 8,
+};
 
 /** A rectangle with rounded corners, as a path. */
 function roundBox(ctx, x, y, w, h, r) {
@@ -76,11 +137,11 @@ export function createRenderer(canvas) {
     // Sun with a soft halo.
     ctx.fillStyle = PALETTE.sun;
     ctx.beginPath();
-    ctx.arc(640, 330, 92, 0, Math.PI * 2);
+    ctx.arc(ARENA.sunX, ARENA.sunY, ARENA.sunR, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = 'rgba(255, 217, 160, 0.25)';
     ctx.beginPath();
-    ctx.arc(640, 330, 130, 0, Math.PI * 2);
+    ctx.arc(ARENA.sunX, ARENA.sunY, ARENA.haloR, 0, Math.PI * 2);
     ctx.fill();
     // Two mountain ridges.
     const ridges = [
@@ -92,17 +153,18 @@ export function createRenderer(canvas) {
       ctx.beginPath();
       ctx.moveTo(0, FIELD.groundY);
       for (const [px, py] of points) ctx.lineTo(px, py);
-      ctx.lineTo(1280, FIELD.groundY);
+      ctx.lineTo(FIELD.width, FIELD.groundY);
       ctx.closePath();
       ctx.fill();
     }
     // Torii pillars at the edges.
-    for (const px of [58, 1222]) {
+    for (const px of ARENA.pillars) {
+      const half = ARENA.pillarW / 2;
       ctx.fillStyle = PALETTE.pillar;
-      ctx.fillRect(px - 14, 300, 28, FIELD.groundY - 300);
+      ctx.fillRect(px - half, ARENA.pillarTop, ARENA.pillarW, FIELD.groundY - ARENA.pillarTop);
       ctx.fillStyle = PALETTE.pillarTrim;
-      ctx.fillRect(px - 34, 288, 68, 16);
-      ctx.fillRect(px - 26, 380, 52, 10);
+      ctx.fillRect(px - ARENA.trimW / 2, ARENA.pillarTop - 12, ARENA.trimW, ARENA.trimH);
+      ctx.fillRect(px - ARENA.bandW / 2, ARENA.bandY, ARENA.bandW, ARENA.bandH);
     }
     // Ground with a seam and planks.
     ctx.fillStyle = PALETTE.ground;
@@ -110,7 +172,9 @@ export function createRenderer(canvas) {
     ctx.fillStyle = PALETTE.groundLine;
     ctx.fillRect(0, FIELD.groundY, FIELD.width, 4);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-    for (let x = 0; x < FIELD.width; x += 160) ctx.fillRect(x, FIELD.groundY + 30, 80, 3);
+    for (let x = 0; x < FIELD.width; x += ARENA.plankGap) {
+      ctx.fillRect(x, FIELD.groundY + ARENA.plankY, ARENA.plankW, ARENA.plankH);
+    }
   }
 
   /** The fighter's pose for its current state, in the facing direction. */
@@ -165,21 +229,23 @@ export function createRenderer(canvas) {
   function joints(f, p) {
     const dir = f.facing;
     const feetY = f.y + FIGHTER.height;
-    const hipY = feetY - 62 + p.crouchBy;
-    const shoulderY = hipY - 44 + p.bob * 0.4;
-    const headY = shoulderY - 26;
+    const hipY = feetY - BODY.hipDrop + p.crouchBy;
+    const shoulderY = hipY - BODY.torsoTop + p.bob * 0.4;
+    const headY = shoulderY - BODY.headDrop;
     const leanX = Math.sin(p.lean) * 30;
+    const armSwing = 18;
+    const legSwing = 22;
     return {
       dir, feetY, hipY, shoulderY, headY, leanX,
       hipX: f.x,
-      frontFootX: f.x + dir * (26 + Math.sin(p.legFront) * 22 + p.reachLeg),
+      frontFootX: f.x + dir * (26 + Math.sin(p.legFront) * legSwing + p.reachLeg),
       backFootX: f.x - dir * (24 + Math.sin(p.legBack) * 20),
       frontKneeX: f.x + dir * (14 + Math.sin(p.legFront) * 10 + p.reachLeg * 0.5),
       backKneeX: f.x - dir * (12 + Math.sin(p.legBack) * 8),
       headX: f.x + leanX,
       shoulderX: f.x + leanX * 0.6,
-      frontHandX: f.x + leanX * 0.6 + dir * (22 + Math.cos(p.armFront) * 18 + p.reachArm),
-      frontHandY: shoulderY + 16 + Math.sin(p.armFront) * 18 - (p.raiseArm ? 34 : 0),
+      frontHandX: f.x + leanX * 0.6 + dir * (22 + Math.cos(p.armFront) * armSwing + p.reachArm),
+      frontHandY: shoulderY + 16 + Math.sin(p.armFront) * armSwing - (p.raiseArm ? 34 : 0),
       backHandX: f.x + leanX * 0.6 - dir * (16 + Math.cos(p.armBack) * 14),
       backHandY: shoulderY + 18 + Math.sin(p.armBack) * 14,
     };
@@ -189,17 +255,19 @@ export function createRenderer(canvas) {
     const c = f.colors;
     const p = pose(f);
     const j = joints(f, p);
+    const half = BODY.halfWidth;
     ctx.save();
     // Shadow.
     ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
     ctx.beginPath();
-    ctx.ellipse(f.x, j.feetY + 4, 46, 8, 0, 0, Math.PI * 2);
+    ctx.ellipse(f.x, j.feetY + 4, BODY.shadowRX, BODY.shadowRY, 0, 0, Math.PI * 2);
     ctx.fill();
     if (p.down) {
       // Fallen flat: body along the ground, head to the facing side.
       const y0 = j.feetY - 16;
+      const bodyLen = 132;
       ctx.fillStyle = c.dark;
-      roundBox(ctx, f.x - 66, y0 - 14, 132, 28, 14);
+      roundBox(ctx, f.x - bodyLen / 2, y0 - 14, bodyLen, 28, 14);
       ctx.fill();
       ctx.fillStyle = c.skin;
       ctx.beginPath();
@@ -211,43 +279,44 @@ export function createRenderer(canvas) {
       return;
     }
     // Legs: back leg first, then front leg.
-    limb(j.hipX, j.hipY, j.backKneeX, j.hipY + 28, 13, c.dark);
-    limb(j.backKneeX, j.hipY + 28, j.backFootX, j.feetY, 13, c.dark);
-    limb(j.hipX, j.hipY, j.frontKneeX, j.hipY + 28, 13, c.main);
-    limb(j.frontKneeX, j.hipY + 28, j.frontFootX, j.feetY, 13, c.main);
+    limb(j.hipX, j.hipY, j.backKneeX, j.hipY + 28, BODY.legW, c.dark);
+    limb(j.backKneeX, j.hipY + 28, j.backFootX, j.feetY, BODY.legW, c.dark);
+    limb(j.hipX, j.hipY, j.frontKneeX, j.hipY + 28, BODY.legW, c.main);
+    limb(j.frontKneeX, j.hipY + 28, j.frontFootX, j.feetY, BODY.legW, c.main);
     // Torso with belt.
+    const torsoX = f.x - half + j.leanX * 0.4;
     ctx.fillStyle = c.main;
-    roundBox(ctx, f.x - 20 + j.leanX * 0.4, j.shoulderY, 40, j.hipY - j.shoulderY + 6, 12);
+    roundBox(ctx, torsoX, j.shoulderY, half * 2, j.hipY - j.shoulderY + 6, 12);
     ctx.fill();
     ctx.fillStyle = c.dark;
-    ctx.fillRect(f.x - 20 + j.leanX * 0.4, j.hipY - 8, 40, 8);
+    ctx.fillRect(torsoX, j.hipY - 8, half * 2, 8);
     ctx.fillStyle = c.accent;
     ctx.fillRect(f.x - 4 + j.leanX * 0.4, j.hipY - 8, 8, 8);
     // Head with hair and headband.
     ctx.fillStyle = c.skin;
     ctx.beginPath();
-    ctx.arc(j.headX, j.headY, 17, 0, Math.PI * 2);
+    ctx.arc(j.headX, j.headY, BODY.headR, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = c.dark;
     ctx.beginPath();
-    ctx.arc(j.headX, j.headY - 4, 17, Math.PI, Math.PI * 2);
+    ctx.arc(j.headX, j.headY - BODY.hairDrop, BODY.headR, Math.PI, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = c.accent;
-    ctx.fillRect(j.headX - 17, j.headY - 8, 34, 5);
+    ctx.fillRect(j.headX - BODY.headR, j.headY - 8, BODY.headR * 2, BODY.bandH);
     // Eye on the facing side.
     ctx.fillStyle = '#1a1216';
     ctx.beginPath();
-    ctx.arc(j.headX + j.dir * 7, j.headY - 1, 2.4, 0, Math.PI * 2);
+    ctx.arc(j.headX + j.dir * 7, j.headY - 1, BODY.eyeR, 0, Math.PI * 2);
     ctx.fill();
     // Arms: back arm first, then front arm; gloves on both hands.
-    limb(j.shoulderX, j.shoulderY + 8, j.backHandX, j.backHandY, 11, c.dark);
-    limb(j.shoulderX, j.shoulderY + 8, j.frontHandX, j.frontHandY, 11, c.main);
+    limb(j.shoulderX, j.shoulderY + 8, j.backHandX, j.backHandY, BODY.armW, c.dark);
+    limb(j.shoulderX, j.shoulderY + 8, j.frontHandX, j.frontHandY, BODY.armW, c.main);
     ctx.fillStyle = c.accent;
     ctx.beginPath();
-    ctx.arc(j.frontHandX, j.frontHandY, 9, 0, Math.PI * 2);
+    ctx.arc(j.frontHandX, j.frontHandY, BODY.gloveR, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(j.backHandX, j.backHandY, 9, 0, Math.PI * 2);
+    ctx.arc(j.backHandX, j.backHandY, BODY.gloveR, 0, Math.PI * 2);
     ctx.fill();
     if (p.cheer) {
       writeText('★', j.headX + j.dir * 10, j.headY - 34, 22, PALETTE.gold, 'center');
@@ -264,6 +333,7 @@ export function createRenderer(canvas) {
 
   function drawProjectile(p) {
     const color = p.owner === 0 ? '#ffb03a' : '#7ef0e0';
+    const trail = 34;
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
@@ -277,7 +347,7 @@ export function createRenderer(canvas) {
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(p.x - Math.sign(p.vx) * p.radius, p.y);
-    ctx.lineTo(p.x - Math.sign(p.vx) * (p.radius + 34), p.y);
+    ctx.lineTo(p.x - Math.sign(p.vx) * (p.radius + trail), p.y);
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
@@ -301,59 +371,67 @@ export function createRenderer(canvas) {
 
   function drawHud(state) {
     const [a, b] = state.fighters;
-    const y = 26;
+    const y = HUD.top;
+    const inset = HUD.hpInset;
+    const w = HUD.hpWidth;
+    const h = HUD.hpHeight;
+    const rightX = FIELD.width - inset - w;
     // Health bar backings.
     ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-    roundBox(ctx, 28, y - 6, HP.width + 12, HP.height + 12, 8);
+    roundBox(ctx, inset - 6, y - 6, w + 12, h + 12, 8);
     ctx.fill();
-    roundBox(ctx, FIELD.width - 28 - HP.width - 12, y - 6, HP.width + 12, HP.height + 12, 8);
+    roundBox(ctx, rightX - 6, y - 6, w + 12, h + 12, 8);
     ctx.fill();
     // P1 bar drains from the right edge, P2 from the left.
     ctx.fillStyle = '#3a1520';
-    ctx.fillRect(34, y, HP.width, HP.height);
+    ctx.fillRect(inset, y, w, h);
     ctx.fillStyle = hpColor(a.hp);
-    ctx.fillRect(34 + HP.width * (1 - a.hp / 100), y, HP.width * (a.hp / 100), HP.height);
+    ctx.fillRect(inset + w * (1 - a.hp / 100), y, w * (a.hp / 100), h);
     ctx.fillStyle = '#3a1520';
-    ctx.fillRect(FIELD.width - 34 - HP.width, y, HP.width, HP.height);
+    ctx.fillRect(rightX, y, w, h);
     ctx.fillStyle = hpColor(b.hp);
-    ctx.fillRect(FIELD.width - 34 - HP.width, y, HP.width * (b.hp / 100), HP.height);
+    ctx.fillRect(rightX, y, w * (b.hp / 100), h);
     // Names and round pips.
-    writeText('KIRA  ·  P1', 34, y - 12, 20, PALETTE.kira, 'left', 700);
-    writeText('VOLT  ·  P2', FIELD.width - 34, y - 12, 20, PALETTE.volt, 'right', 700);
+    writeText('KIRA  ·  P1', inset, y - 12, 20, PALETTE.kira, 'left', 700);
+    writeText('VOLT  ·  P2', FIELD.width - inset, y - 12, 20, PALETTE.volt, 'right', 700);
+    const pipY = y + h + HUD.pipY;
     for (let i = 0; i < 2; i += 1) {
       ctx.fillStyle = i < a.roundsWon ? PALETTE.gold : 'rgba(255,255,255,0.25)';
       ctx.beginPath();
-      ctx.arc(40 + i * 22, y + HP.height + 22, 7, 0, Math.PI * 2);
+      ctx.arc(inset + 6 + i * HUD.pipGap, pipY, HUD.pipR, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = i < b.roundsWon ? PALETTE.gold : 'rgba(255,255,255,0.25)';
       ctx.beginPath();
-      ctx.arc(FIELD.width - 40 - i * 22, y + HP.height + 22, 7, 0, Math.PI * 2);
+      ctx.arc(FIELD.width - inset - 6 - i * HUD.pipGap, pipY, HUD.pipR, 0, Math.PI * 2);
       ctx.fill();
     }
     // Timer in a ring at the centre.
     const t = Math.max(0, Math.ceil(state.timer));
+    const cy = y + h / 2;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
     ctx.beginPath();
-    ctx.arc(FIELD.width / 2, y + HP.height / 2, 34, 0, Math.PI * 2);
+    ctx.arc(FIELD.width / 2, cy, HUD.timerR, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = PALETTE.gold;
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(FIELD.width / 2, y + HP.height / 2, 34, 0, Math.PI * 2);
+    ctx.arc(FIELD.width / 2, cy, HUD.timerR, 0, Math.PI * 2);
     ctx.stroke();
-    writeText(String(t), FIELD.width / 2, y + HP.height / 2 + 11, 30, PALETTE.text, 'center', 800);
+    writeText(String(t), FIELD.width / 2, cy + 11, 30, PALETTE.text, 'center', 800);
     // Meter bars in the bottom corners, clear of the footer line.
-    const my = FIELD.height - 46;
-    writeText('METER — fireball costs 30', 34, my - 8, 14, PALETTE.muted, 'left');
-    writeText('METER — fireball costs 30', FIELD.width - 34, my - 8, 14, PALETTE.muted, 'right');
+    const my = HUD.meterY;
+    const mw = HUD.meterWidth;
+    const mh = HUD.meterHeight;
+    writeText('METER — fireball costs 30', inset, my - 8, 14, PALETTE.muted, 'left');
+    writeText('METER — fireball costs 30', FIELD.width - inset, my - 8, 14, PALETTE.muted, 'right');
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    ctx.fillRect(34, my, METER.width, METER.height);
-    ctx.fillRect(FIELD.width - 34 - METER.width, my, METER.width, METER.height);
+    ctx.fillRect(inset, my, mw, mh);
+    ctx.fillRect(FIELD.width - inset - mw, my, mw, mh);
     ctx.fillStyle = PALETTE.meter;
-    ctx.fillRect(34, my, METER.width * (a.meter / 100), METER.height);
-    ctx.fillRect(FIELD.width - 34 - METER.width + METER.width * (1 - b.meter / 100), my, METER.width * (b.meter / 100), METER.height);
+    ctx.fillRect(inset, my, mw * (a.meter / 100), mh);
+    ctx.fillRect(FIELD.width - inset - mw + mw * (1 - b.meter / 100), my, mw * (b.meter / 100), mh);
     // Controls footer on one line.
-    writeText('P1: A/D move · W jump · S block · F jab · G kick · H uppercut · J fireball    |    P2: ←/→ move · ↑ jump · ↓ block · , jab · . kick · / uppercut · Right Shift fireball', FIELD.width / 2, FIELD.height - 12, 13, PALETTE.muted, 'center');
+    writeText('P1: A/D move · W jump · S block · F jab · G kick · H uppercut · J fireball    |    P2: ←/→ move · ↑ jump · ↓ block · , jab · . kick · / uppercut · Right Shift fireball', FIELD.width / 2, HUD.footerY, 13, PALETTE.muted, 'center');
   }
 
   /** A big centre banner with a title and an optional subtitle. */
@@ -387,24 +465,27 @@ export function createRenderer(canvas) {
   function drawTitle(state, best) {
     // Title screen: fighters posed facing each other under the logo.
     const [a, b] = state.fighters;
-    writeText('EMBER CLASH', FIELD.width / 2, 128, 84, PALETTE.gold, 'center', 900);
-    writeText('a two-player fighting game', FIELD.width / 2, 168, 24, PALETTE.text, 'center');
+    writeText('EMBER CLASH', FIELD.width / 2, TITLE.logoY, 84, PALETTE.gold, 'center', 900);
+    writeText('a two-player fighting game', FIELD.width / 2, TITLE.taglineY, 24, PALETTE.text, 'center');
     writeText('KIRA', a.x, a.y - 24, 26, PALETTE.kira, 'center', 800);
     writeText('VOLT', b.x, b.y - 24, 26, PALETTE.volt, 'center', 800);
     // Mode buttons (clickable; also keys 1 / 2).
-    const { width: bw, height: bh, top: by } = BUTTONS;
+    const bw = TITLE.buttonWidth;
+    const bh = TITLE.buttonHeight;
+    const by = TITLE.buttonTop;
+    const mid = FIELD.width / 2;
     ctx.fillStyle = '#e5484d';
-    roundBox(ctx, FIELD.width / 2 - bw - 16, by, bw, bh, 10);
+    roundBox(ctx, mid - bw - 16, by, bw, bh, 10);
     ctx.fill();
     ctx.fillStyle = '#3fa7ff';
-    roundBox(ctx, FIELD.width / 2 + 16, by, bw, bh, 10);
+    roundBox(ctx, mid + 16, by, bw, bh, 10);
     ctx.fill();
-    writeText('1 · TWO PLAYERS', FIELD.width / 2 - bw / 2 - 16, by + 41, 24, '#ffffff', 'center', 700);
-    writeText('2 · VS CPU', FIELD.width / 2 + bw / 2 + 16, by + 41, 24, '#ffffff', 'center', 700);
-    writeText('P1: A/D move · W jump · S block · F jab · G kick · H uppercut · J fireball', FIELD.width / 2, 580, 18, PALETTE.text, 'center');
-    writeText('P2: ←/→ move · ↑ jump · ↓ block · , jab · . kick · / uppercut · Right Shift fireball', FIELD.width / 2, 608, 18, PALETTE.text, 'center');
-    writeText('First to 2 rounds wins the match · 60 second rounds · block by holding away', FIELD.width / 2, 648, 16, PALETTE.muted, 'center');
-    if (best > 0) writeText(`Best match: ${best}`, FIELD.width / 2, 686, 16, PALETTE.muted, 'center');
+    writeText('1 · TWO PLAYERS', mid - bw / 2 - 16, by + 41, 24, '#ffffff', 'center', 700);
+    writeText('2 · VS CPU', mid + bw / 2 + 16, by + 41, 24, '#ffffff', 'center', 700);
+    writeText('P1: A/D move · W jump · S block · F jab · G kick · H uppercut · J fireball', FIELD.width / 2, TITLE.controlsY, 18, PALETTE.text, 'center');
+    writeText('P2: ←/→ move · ↑ jump · ↓ block · , jab · . kick · / uppercut · Right Shift fireball', FIELD.width / 2, TITLE.controlsY2, 18, PALETTE.text, 'center');
+    writeText('First to 2 rounds wins the match · 60 second rounds · block by holding away', FIELD.width / 2, TITLE.rulesY, 16, PALETTE.muted, 'center');
+    if (best > 0) writeText(`Best match: ${best}`, FIELD.width / 2, TITLE.bestY, 16, PALETTE.muted, 'center');
   }
 
   function drawRangeGuide(state) {
@@ -413,31 +494,35 @@ export function createRenderer(canvas) {
     const [a] = state.fighters;
     const front = a.x + a.facing * (FIGHTER.width / 2);
     const gy = FIELD.groundY + 16;
+    const jabX = front + a.facing * MOVES.jab.reach;
+    const kickX = front + a.facing * MOVES.kick.reach;
     ctx.save();
     ctx.setLineDash([8, 6]);
     ctx.lineWidth = 3;
-    const reachLine = (reach, y, color) => {
-      ctx.strokeStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(front, y);
-      ctx.lineTo(front + a.facing * reach, y);
-      ctx.stroke();
-    };
-    reachLine(MOVES.jab.reach, gy, '#ffb03a');
-    reachLine(MOVES.kick.reach, gy + 12, '#7ef0e0');
+    ctx.strokeStyle = '#ffb03a';
+    ctx.beginPath();
+    ctx.moveTo(front, gy);
+    ctx.lineTo(jabX, gy);
+    ctx.stroke();
+    ctx.strokeStyle = '#7ef0e0';
+    ctx.beginPath();
+    ctx.moveTo(front, gy + 12);
+    ctx.lineTo(kickX, gy + 12);
+    ctx.stroke();
     ctx.setLineDash([]);
     ctx.lineWidth = 3;
-    const endTick = (reach, y0, y1, color) => {
-      ctx.strokeStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(front + a.facing * reach, y0);
-      ctx.lineTo(front + a.facing * reach, y1);
-      ctx.stroke();
-    };
-    endTick(MOVES.jab.reach, gy - 6, gy + 6, '#ffb03a');
-    endTick(MOVES.kick.reach, gy + 6, gy + 18, '#7ef0e0');
-    writeText('JAB reach 84', front + a.facing * MOVES.jab.reach, gy - 14, 16, '#ffb03a', 'center', 700);
-    writeText('KICK reach 138', front + a.facing * MOVES.kick.reach, gy + 34, 16, '#7ef0e0', 'center', 700);
+    ctx.strokeStyle = '#ffb03a';
+    ctx.beginPath();
+    ctx.moveTo(jabX, gy - 6);
+    ctx.lineTo(jabX, gy + 6);
+    ctx.stroke();
+    ctx.strokeStyle = '#7ef0e0';
+    ctx.beginPath();
+    ctx.moveTo(kickX, gy + 6);
+    ctx.lineTo(kickX, gy + 18);
+    ctx.stroke();
+    writeText('JAB reach 84', jabX, gy - 14, 16, '#ffb03a', 'center', 700);
+    writeText('KICK reach 138', kickX, gy + 34, 16, '#7ef0e0', 'center', 700);
     writeText('FIREBALL crosses the whole arena', FIELD.width / 2, 120, 18, PALETTE.text, 'center', 700);
     ctx.restore();
   }
@@ -482,10 +567,13 @@ export function createRenderer(canvas) {
 
   /** Title-screen button hit test in 1280x720 logical coordinates. Returns '2p' | 'cpu' | null. */
   function titleButtonAt(x, y) {
-    const { width: bw, height: bh, top: by } = BUTTONS;
+    const bw = TITLE.buttonWidth;
+    const bh = TITLE.buttonHeight;
+    const by = TITLE.buttonTop;
+    const mid = FIELD.width / 2;
     if (y >= by && y <= by + bh) {
-      if (x >= FIELD.width / 2 - bw - 16 && x <= FIELD.width / 2 - 16) return '2p';
-      if (x >= FIELD.width / 2 + 16 && x <= FIELD.width / 2 + bw + 16) return 'cpu';
+      if (x >= mid - bw - 16 && x <= mid - 16) return '2p';
+      if (x >= mid + 16 && x <= mid + bw + 16) return 'cpu';
     }
     return null;
   }
