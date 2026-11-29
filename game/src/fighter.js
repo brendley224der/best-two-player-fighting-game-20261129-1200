@@ -1,8 +1,8 @@
-// One fighter: position, physics, health, meter, and the move state
-// machine. A move runs startup frames, then active frames (its hitbox is
-// live), then recovery frames; only the active window can land a hit, and
-// a swing can hit once. Blocking means holding away from the opponent
-// (or the block key) while on the ground.
+// One fighter: where it is, how it moves, its health and meter, and the
+// move state machine. A move runs through startup frames, then active
+// frames while its hitbox is live, then recovery frames; only the active
+// window can land a hit, and one swing lands at most once. Blocking is
+// holding away from the opponent (or the block key) while on the ground.
 import { FIELD, FIGHTER, HITSTUN, BLOCKSTUN, CHIP_DAMAGE, MOVES } from './config.js';
 
 export const STATE_IDLE = 'idle';
@@ -14,20 +14,18 @@ export const STATE_HIT = 'hit';
 export const STATE_KO = 'ko';
 export const STATE_WIN = 'win';
 
-/** Frames per second the move timelines count in. */
-const FRAME = 1 / 60;
-
-function moveLength(moveName) {
-  const m = MOVES[moveName];
+/** How many frames a move runs in total. */
+function moveFrames(name) {
+  const m = MOVES[name];
   return m.startup + m.active + m.recovery;
 }
 
 /**
- * Create a fighter. `index` is 0 (left, KIRA) or 1 (right, VOLT).
- * `facing` is 1 while the fighter looks right, -1 while it looks left.
+ * Build a fighter. `index` is 0 for the left fighter (KIRA) or 1 for the
+ * right (VOLT); `facing` is 1 while it looks right, -1 while it looks left.
  */
 export function createFighter(index, name, colors, x) {
-  const f = {
+  const me = {
     index,
     name,
     colors,
@@ -51,38 +49,42 @@ export function createFighter(index, name, colors, x) {
     attackFlash: 0,
   };
 
-  function beginMove(moveName) {
-    const move = MOVES[moveName];
-    if (moveName === 'fireball' && f.meter < FIGHTER.fireballCost) return false;
-    if (f.state === STATE_ATTACK || f.state === STATE_HIT || f.state === STATE_KO) return false;
-    if (moveName !== 'uppercut' && !f.onGround) return false;
-    if (moveName === 'fireball') f.meter -= FIGHTER.fireballCost;
-    f.move = moveName;
-    f.moveFrame = 0;
-    f.hasHit = false;
-    f.state = STATE_ATTACK;
-    f.vx = 0;
+  function canAct() {
+    return me.state !== STATE_ATTACK && me.state !== STATE_HIT && me.state !== STATE_KO;
+  }
+
+  function startMove(name) {
+    if (!canAct()) return false;
+    if (name === 'fireball' && me.meter < FIGHTER.fireballCost) return false;
+    if (name !== 'uppercut' && !me.onGround) return false;
+    if (name === 'fireball') me.meter -= FIGHTER.fireballCost;
+    me.move = name;
+    me.moveFrame = 0;
+    me.hasHit = false;
+    me.state = STATE_ATTACK;
+    me.vx = 0;
     return true;
   }
 
   /** The live hitbox of the current attack, or null while it cannot hit. */
   function attackBox() {
-    if (f.state !== STATE_ATTACK || !f.move) return null;
-    const m = MOVES[f.move];
-    const frame = f.moveFrame;
-    if (frame < m.startup || frame >= m.startup + m.active || f.hasHit) return null;
-    const front = f.x + f.facing * (FIGHTER.width / 2);
-    const x0 = f.facing === 1 ? front : front - m.reach;
-    const top = f.move === 'uppercut' ? f.y - 60 : f.y + 34;
-    return { x: x0, y: top, width: m.reach, height: f.move === 'uppercut' ? 150 : 46 };
+    if (me.state !== STATE_ATTACK || !me.move || me.hasHit) return null;
+    const m = MOVES[me.move];
+    const frame = me.moveFrame;
+    if (frame < m.startup || frame >= m.startup + m.active) return null;
+    const front = me.x + me.facing * (FIGHTER.width / 2);
+    const x0 = me.facing === 1 ? front : front - m.reach;
+    const top = me.move === 'uppercut' ? me.y - 60 : me.y + 34;
+    const height = me.move === 'uppercut' ? 150 : 46;
+    return { x: x0, y: top, width: m.reach, height };
   }
 
   /** The body box other attacks test against. */
   function hurtBox() {
-    const crouch = f.state === STATE_BLOCK ? 18 : 0;
+    const crouch = me.state === STATE_BLOCK ? 18 : 0;
     return {
-      x: f.x - FIGHTER.width / 2,
-      y: f.y + crouch,
+      x: me.x - FIGHTER.width / 2,
+      y: me.y + crouch,
       width: FIGHTER.width,
       height: FIGHTER.height - crouch,
     };
@@ -92,139 +94,160 @@ export function createFighter(index, name, colors, x) {
   // fighter in STATE_BLOCK while it holds away from its opponent (or its
   // block key) on the ground, so the stance alone decides.
   function isBlocking() {
-    return f.state === STATE_BLOCK && f.onGround;
+    return me.state === STATE_BLOCK && me.onGround;
   }
 
-  function takeHit(moveName, fromX) {
-    const m = MOVES[moveName];
+  function gainMeter(amount) {
+    me.meter = Math.min(FIGHTER.maxMeter, me.meter + amount);
+  }
+
+  function takeHit(name, fromX) {
+    const m = MOVES[name];
     if (isBlocking()) {
-      f.hp = Math.max(0, f.hp - CHIP_DAMAGE);
-      f.blockStun = BLOCKSTUN;
-      f.meter = Math.min(FIGHTER.maxMeter, f.meter + FIGHTER.meterPerHitTaken);
+      me.hp = Math.max(0, me.hp - CHIP_DAMAGE);
+      me.blockStun = BLOCKSTUN;
+      gainMeter(FIGHTER.meterPerHitTaken);
       return { blocked: true, damage: CHIP_DAMAGE };
     }
-    f.hp = Math.max(0, f.hp - m.damage);
-    f.hitStun = HITSTUN[moveName];
-    f.state = STATE_HIT;
-    f.move = null;
-    f.vx = (f.x < fromX ? -1 : 1) * m.knockback;
-    if (m.launch > 0 && f.onGround) {
-      f.vy = -m.launch;
-      f.onGround = false;
+    me.hp = Math.max(0, me.hp - m.damage);
+    me.hitStun = HITSTUN[name];
+    me.state = STATE_HIT;
+    me.move = null;
+    me.vx = (me.x < fromX ? -1 : 1) * m.knockback;
+    if (m.launch > 0 && me.onGround) {
+      me.vy = -m.launch;
+      me.onGround = false;
     }
-    f.meter = Math.min(FIGHTER.maxMeter, f.meter + FIGHTER.meterPerHitTaken);
+    gainMeter(FIGHTER.meterPerHitTaken);
     return { blocked: false, damage: m.damage };
   }
 
   function knockOut() {
-    f.hp = 0;
-    f.state = STATE_KO;
-    f.move = null;
-    f.vx = 0;
-    f.vy = 0;
+    me.hp = 0;
+    me.state = STATE_KO;
+    me.move = null;
+    me.vx = 0;
+    me.vy = 0;
   }
 
   function celebrate() {
-    f.state = STATE_WIN;
-    f.move = null;
-    f.vx = 0;
+    me.state = STATE_WIN;
+    me.move = null;
+    me.vx = 0;
   }
 
   function resetRound(x) {
-    f.x = x;
-    f.y = FIELD.groundY - FIGHTER.height;
-    f.vx = 0;
-    f.vy = 0;
-    f.facing = f.index === 0 ? 1 : -1;
-    f.onGround = true;
-    f.state = STATE_IDLE;
-    f.move = null;
-    f.moveFrame = 0;
-    f.hasHit = false;
-    f.hitStun = 0;
-    f.blockStun = 0;
-    f.hp = FIGHTER.maxHp;
-    f.meter = 0;
+    me.x = x;
+    me.y = FIELD.groundY - FIGHTER.height;
+    me.vx = 0;
+    me.vy = 0;
+    me.facing = me.index === 0 ? 1 : -1;
+    me.onGround = true;
+    me.state = STATE_IDLE;
+    me.move = null;
+    me.moveFrame = 0;
+    me.hasHit = false;
+    me.hitStun = 0;
+    me.blockStun = 0;
+    me.hp = FIGHTER.maxHp;
+    me.meter = 0;
+  }
+
+  /** Advance an attack in progress; returns 'fireball' when one is born. */
+  function advanceAttack() {
+    me.moveFrame += 1;
+    const m = MOVES[me.move];
+    if (me.move === 'fireball' && me.moveFrame === m.startup && !me.hasHit) {
+      me.hasHit = true;
+      return 'fireball';
+    }
+    if (me.moveFrame >= moveFrames(me.move)) {
+      me.move = null;
+      me.state = STATE_IDLE;
+    }
+    // No steering while attacking (except a little drift on uppercut).
+    if (me.move !== 'uppercut') me.vx = 0;
+    return null;
+  }
+
+  /** Steer, jump, block and start moves from a control object. */
+  function applyControl(control, dt) {
+    const dir = control ? control.dir : 0;
+    const holdingAway = control ? (dir !== 0 && Math.sign(dir) !== me.facing) : false;
+    const wantBlock = control ? (control.block || holdingAway) : false;
+    if (wantBlock && me.onGround) {
+      me.state = STATE_BLOCK;
+      me.vx = 0;
+    } else if (me.state === STATE_BLOCK && !wantBlock) {
+      me.state = STATE_IDLE;
+    } else if (me.onGround) {
+      me.state = dir !== 0 ? STATE_WALK : STATE_IDLE;
+      me.vx = dir * FIGHTER.walkSpeed;
+      if (dir !== 0) me.walkCycle += dt * 10;
+    }
+    if (control && control.jump && me.onGround && me.state !== STATE_BLOCK) {
+      me.vy = -FIGHTER.jumpSpeed;
+      me.onGround = false;
+      me.state = STATE_JUMP;
+    }
+    if (control) {
+      for (const name of control.presses) {
+        if (startMove(name)) break;
+      }
+    }
+  }
+
+  /** Apply gravity and the floor, and keep the fighter in the arena. */
+  function integrate(dt) {
+    if (!me.onGround) {
+      me.vy += FIGHTER.gravity * dt;
+      if (me.state !== STATE_ATTACK) me.state = STATE_JUMP;
+    }
+    me.x += me.vx * dt;
+    me.y += me.vy * dt;
+    if (me.y >= FIELD.groundY - FIGHTER.height) {
+      me.y = FIELD.groundY - FIGHTER.height;
+      me.vy = 0;
+      me.onGround = true;
+      if (me.state === STATE_JUMP) me.state = STATE_IDLE;
+    }
+    me.x = Math.max(40, Math.min(FIELD.width - 40, me.x));
   }
 
   /**
    * One fixed step. `control` is { dir, jump, block, presses } for a
    * human player, or null when the fighter is driven by the AI (the world
-   * calls beginMove and sets vx itself). Returns 'fireball' on the frame
+   * calls startMove and sets vx itself). Returns 'fireball' on the frame
    * a fireball leaves the fighter's hands.
    */
   function step(dt, control) {
-    f.idleTime += dt;
-    if (f.attackFlash > 0) f.attackFlash -= dt;
-    if (f.state === STATE_KO || f.state === STATE_WIN) {
-      f.vx = 0;
+    me.idleTime += dt;
+    if (me.attackFlash > 0) me.attackFlash -= dt;
+    if (me.state === STATE_KO || me.state === STATE_WIN) {
+      me.vx = 0;
       return null;
     }
-    if (f.hitStun > 0) {
-      f.hitStun -= dt;
-      if (f.hitStun <= 0 && f.state === STATE_HIT) f.state = STATE_IDLE;
+    if (me.hitStun > 0) {
+      me.hitStun -= dt;
+      if (me.hitStun <= 0 && me.state === STATE_HIT) me.state = STATE_IDLE;
     }
-    if (f.blockStun > 0) f.blockStun -= dt;
+    if (me.blockStun > 0) me.blockStun -= dt;
 
     // An attack's timeline advances on its own; a fireball is born at the
     // end of its startup, when the hands come together.
-    if (f.state === STATE_ATTACK && f.move) {
-      f.moveFrame += 1;
-      const m = MOVES[f.move];
-      if (f.move === 'fireball' && f.moveFrame === m.startup && !f.hasHit) {
-        f.hasHit = true;
-        return 'fireball';
-      }
-      if (f.moveFrame >= moveLength(f.move)) {
-        f.move = null;
-        f.state = STATE_IDLE;
-      }
-      // No steering while attacking (except a little drift on uppercut).
-      if (f.move !== 'uppercut') f.vx = 0;
-    } else if (f.hitStun <= 0 && f.blockStun <= 0) {
-      const dir = control ? control.dir : 0;
-      const away = control ? (dir !== 0 && Math.sign(dir) !== f.facing) : false;
-      const wantBlock = control ? (control.block || away) : false;
-      if (wantBlock && f.onGround) {
-        f.state = STATE_BLOCK;
-        f.vx = 0;
-      } else if (f.state === STATE_BLOCK && !wantBlock) {
-        f.state = STATE_IDLE;
-      } else if (f.onGround) {
-        f.state = dir !== 0 ? STATE_WALK : STATE_IDLE;
-        f.vx = dir * FIGHTER.walkSpeed;
-        if (dir !== 0) f.walkCycle += dt * 10;
-      }
-      if (control && control.jump && f.onGround && f.state !== STATE_BLOCK) {
-        f.vy = -FIGHTER.jumpSpeed;
-        f.onGround = false;
-        f.state = STATE_JUMP;
-      }
-      if (control) {
-        for (const moveName of control.presses) {
-          if (beginMove(moveName)) break;
-        }
-      }
+    if (me.state === STATE_ATTACK && me.move) {
+      const born = advanceAttack();
+      if (born) return born;
+    } else if (me.hitStun <= 0 && me.blockStun <= 0) {
+      applyControl(control, dt);
     }
 
-    if (!f.onGround) {
-      f.vy += FIGHTER.gravity * dt;
-      f.state = f.state === STATE_ATTACK ? f.state : STATE_JUMP;
-    }
-    f.x += f.vx * dt;
-    f.y += f.vy * dt;
-    if (f.y >= FIELD.groundY - FIGHTER.height) {
-      f.y = FIELD.groundY - FIGHTER.height;
-      f.vy = 0;
-      f.onGround = true;
-      if (f.state === STATE_JUMP) f.state = STATE_IDLE;
-    }
-    f.x = Math.max(40, Math.min(FIELD.width - 40, f.x));
+    integrate(dt);
     return null;
   }
 
-  Object.assign(f, {
-    startMove: beginMove, attackBox, hurtBox, takeHit, knockOut, celebrate, resetRound, step,
+  Object.assign(me, {
+    startMove, attackBox, hurtBox, takeHit, knockOut, celebrate, resetRound, step,
   });
-  return f;
+  return me;
 }

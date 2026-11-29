@@ -2,7 +2,7 @@
 // The 1280x720 arena is scaled to fit the window and centred. Fighters are
 // drawn as articulated figures whose limbs follow their move state, so a
 // jab, a kick and an uppercut each read at a glance.
-import { FIELD, FIGHTER, FONT, MOVES, PALETTE, ROUND_SECONDS } from './config.js';
+import { FIELD, FIGHTER, FONT, MOVES, PALETTE } from './config.js';
 import { STATE_ATTACK, STATE_BLOCK, STATE_HIT, STATE_KO, STATE_WALK, STATE_WIN } from './fighter.js';
 import { PHASE_FIGHT, PHASE_INTRO, PHASE_MATCH_END, PHASE_ROUND_END } from './world.js';
 
@@ -11,11 +11,15 @@ export const SCREEN_PLAY = 'play';
 export const SCREEN_PAUSED = 'paused';
 export const SCREEN_OVER = 'over';
 
-const HP_BAR = { width: 520, height: 26 };
-const METER_BAR = { width: 300, height: 10 };
-const TITLE_BUTTON = { width: 300, height: 64, y: 470 };
+/** Health bar size and meter bar size. */
+const HP = { width: 520, height: 26 };
+const METER = { width: 300, height: 10 };
 
-function roundedRect(ctx, x, y, w, h, r) {
+/** Title-screen mode buttons: width, height, top edge. */
+const BUTTONS = { width: 300, height: 64, top: 470 };
+
+/** A rectangle with rounded corners, as a path. */
+function roundBox(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -41,7 +45,7 @@ export function createRenderer(canvas) {
     view.y = (height - FIELD.height * view.scale) / 2;
   }
 
-  function label(value, x, y, size, color, align, weight) {
+  function writeText(value, x, y, size, color, align, weight) {
     const key = `${size}:${weight || '400'}`;
     if (!fontCache.has(key)) fontCache.set(key, `${weight || 400} ${size}px ${FONT}`);
     ctx.font = fontCache.get(key);
@@ -51,52 +55,7 @@ export function createRenderer(canvas) {
     ctx.fillText(value, x, y);
   }
 
-  function drawArena() {
-    const sky = ctx.createLinearGradient(0, 0, 0, FIELD.groundY);
-    sky.addColorStop(0, PALETTE.skyTop);
-    sky.addColorStop(0.55, PALETTE.skyMid);
-    sky.addColorStop(1, PALETTE.skyLow);
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, FIELD.width, FIELD.groundY);
-    // Sun.
-    ctx.fillStyle = PALETTE.sun;
-    ctx.beginPath();
-    ctx.arc(640, 330, 92, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255, 217, 160, 0.25)';
-    ctx.beginPath();
-    ctx.arc(640, 330, 130, 0, Math.PI * 2);
-    ctx.fill();
-    // Mountains, two ridges.
-    const ridge = (color, points) => {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(0, FIELD.groundY);
-      for (const [px, py] of points) ctx.lineTo(px, py);
-      ctx.lineTo(1280, FIELD.groundY);
-      ctx.closePath();
-      ctx.fill();
-    };
-    ridge(PALETTE.mountainFar, [[180, 420], [360, 540], [520, 440], [700, 560], [900, 430], [1080, 550], [1280, 460]]);
-    ridge(PALETTE.mountainNear, [[240, 500], [480, 580], [760, 500], [1020, 580], [1280, 520]]);
-    // Torii pillars at the edges.
-    for (const px of [58, 1222]) {
-      ctx.fillStyle = PALETTE.pillar;
-      ctx.fillRect(px - 14, 300, 28, FIELD.groundY - 300);
-      ctx.fillStyle = PALETTE.pillarTrim;
-      ctx.fillRect(px - 34, 288, 68, 16);
-      ctx.fillRect(px - 26, 380, 52, 10);
-    }
-    // Ground.
-    ctx.fillStyle = PALETTE.ground;
-    ctx.fillRect(0, FIELD.groundY, FIELD.width, FIELD.height - FIELD.groundY);
-    ctx.fillStyle = PALETTE.groundLine;
-    ctx.fillRect(0, FIELD.groundY, FIELD.width, 4);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-    for (let x = 0; x < FIELD.width; x += 160) ctx.fillRect(x, FIELD.groundY + 30, 80, 3);
-  }
-
-  /** Draw one limb as a thick line from (x0,y0) to (x1,y1). */
+  /** A limb drawn as one thick round-capped line. */
   function limb(x0, y0, x1, y1, width, color) {
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
@@ -107,137 +66,197 @@ export function createRenderer(canvas) {
     ctx.stroke();
   }
 
+  function drawArena() {
+    const sky = ctx.createLinearGradient(0, 0, 0, FIELD.groundY);
+    sky.addColorStop(0, PALETTE.skyTop);
+    sky.addColorStop(0.55, PALETTE.skyMid);
+    sky.addColorStop(1, PALETTE.skyLow);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, FIELD.width, FIELD.groundY);
+    // Sun with a soft halo.
+    ctx.fillStyle = PALETTE.sun;
+    ctx.beginPath();
+    ctx.arc(640, 330, 92, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 217, 160, 0.25)';
+    ctx.beginPath();
+    ctx.arc(640, 330, 130, 0, Math.PI * 2);
+    ctx.fill();
+    // Two mountain ridges.
+    const ridges = [
+      [PALETTE.mountainFar, [[180, 420], [360, 540], [520, 440], [700, 560], [900, 430], [1080, 550], [1280, 460]]],
+      [PALETTE.mountainNear, [[240, 500], [480, 580], [760, 500], [1020, 580], [1280, 520]]],
+    ];
+    for (const [color, points] of ridges) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(0, FIELD.groundY);
+      for (const [px, py] of points) ctx.lineTo(px, py);
+      ctx.lineTo(1280, FIELD.groundY);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Torii pillars at the edges.
+    for (const px of [58, 1222]) {
+      ctx.fillStyle = PALETTE.pillar;
+      ctx.fillRect(px - 14, 300, 28, FIELD.groundY - 300);
+      ctx.fillStyle = PALETTE.pillarTrim;
+      ctx.fillRect(px - 34, 288, 68, 16);
+      ctx.fillRect(px - 26, 380, 52, 10);
+    }
+    // Ground with a seam and planks.
+    ctx.fillStyle = PALETTE.ground;
+    ctx.fillRect(0, FIELD.groundY, FIELD.width, FIELD.height - FIELD.groundY);
+    ctx.fillStyle = PALETTE.groundLine;
+    ctx.fillRect(0, FIELD.groundY, FIELD.width, 4);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    for (let x = 0; x < FIELD.width; x += 160) ctx.fillRect(x, FIELD.groundY + 30, 80, 3);
+  }
+
   /** The fighter's pose for its current state, in the facing direction. */
-  function poseFor(f) {
-    const pose = {
-      lean: 0, frontArm: 0.5, backArm: -0.4, frontLeg: 0.25, backLeg: -0.25,
-      crouch: 0, armReach: 0, legReach: 0, armUp: false, lying: false, cheer: false,
+  function pose(f) {
+    const p = {
+      lean: 0,
+      armFront: 0.5,
+      armBack: -0.4,
+      legFront: 0.25,
+      legBack: -0.25,
+      crouchBy: 0,
+      reachArm: 0,
+      reachLeg: 0,
+      raiseArm: false,
+      down: false,
+      cheer: false,
       bob: Math.sin(f.idleTime * 3) * 2,
     };
     if (f.state === STATE_WALK) {
       const s = Math.sin(f.walkCycle);
-      pose.frontLeg = 0.5 * s;
-      pose.backLeg = -0.5 * s;
-      pose.frontArm = 0.5 + 0.3 * s;
-      pose.backArm = -0.4 - 0.3 * s;
+      p.legFront = 0.5 * s;
+      p.legBack = -0.5 * s;
+      p.armFront = 0.5 + 0.3 * s;
+      p.armBack = -0.4 - 0.3 * s;
     } else if (f.state === STATE_BLOCK) {
-      pose.crouch = 10;
-      pose.frontArm = 1.5;
-      pose.backArm = 1.2;
-      pose.lean = -0.15;
+      p.crouchBy = 10;
+      p.armFront = 1.5;
+      p.armBack = 1.2;
+      p.lean = -0.15;
     } else if (f.state === STATE_ATTACK && f.move) {
       const m = MOVES[f.move];
-      const p = Math.min(1, f.moveFrame / Math.max(1, m.startup));
-      if (f.move === 'jab') { pose.armReach = 52 * p; pose.frontArm = 0.1; }
-      else if (f.move === 'kick') { pose.legReach = 78 * p; pose.frontLeg = -1.2; pose.lean = 0.25; }
-      else if (f.move === 'uppercut') { pose.armUp = true; pose.armReach = 40 * p; pose.crouch = 8; }
-      else if (f.move === 'fireball') { pose.frontArm = 1.3; pose.backArm = 1.3; pose.lean = 0.2; }
+      const windup = Math.min(1, f.moveFrame / Math.max(1, m.startup));
+      if (f.move === 'jab') { p.reachArm = 52 * windup; p.armFront = 0.1; }
+      else if (f.move === 'kick') { p.reachLeg = 78 * windup; p.legFront = -1.2; p.lean = 0.25; }
+      else if (f.move === 'uppercut') { p.raiseArm = true; p.reachArm = 40 * windup; p.crouchBy = 8; }
+      else if (f.move === 'fireball') { p.armFront = 1.3; p.armBack = 1.3; p.lean = 0.2; }
     } else if (f.state === STATE_HIT) {
-      pose.lean = -0.35;
-      pose.frontArm = -1.2;
-      pose.backArm = -1.0;
+      p.lean = -0.35;
+      p.armFront = -1.2;
+      p.armBack = -1.0;
     } else if (f.state === STATE_KO) {
-      pose.lying = true;
+      p.down = true;
     } else if (f.state === STATE_WIN) {
-      pose.cheer = true;
-      pose.frontArm = -2.6;
-      pose.backArm = -2.2;
+      p.cheer = true;
+      p.armFront = -2.6;
+      p.armBack = -2.2;
     }
-    return pose;
+    return p;
+  }
+
+  /** Joint positions for a fighter in a pose, in logical coordinates. */
+  function joints(f, p) {
+    const dir = f.facing;
+    const feetY = f.y + FIGHTER.height;
+    const hipY = feetY - 62 + p.crouchBy;
+    const shoulderY = hipY - 44 + p.bob * 0.4;
+    const headY = shoulderY - 26;
+    const leanX = Math.sin(p.lean) * 30;
+    return {
+      dir, feetY, hipY, shoulderY, headY, leanX,
+      hipX: f.x,
+      frontFootX: f.x + dir * (26 + Math.sin(p.legFront) * 22 + p.reachLeg),
+      backFootX: f.x - dir * (24 + Math.sin(p.legBack) * 20),
+      frontKneeX: f.x + dir * (14 + Math.sin(p.legFront) * 10 + p.reachLeg * 0.5),
+      backKneeX: f.x - dir * (12 + Math.sin(p.legBack) * 8),
+      headX: f.x + leanX,
+      shoulderX: f.x + leanX * 0.6,
+      frontHandX: f.x + leanX * 0.6 + dir * (22 + Math.cos(p.armFront) * 18 + p.reachArm),
+      frontHandY: shoulderY + 16 + Math.sin(p.armFront) * 18 - (p.raiseArm ? 34 : 0),
+      backHandX: f.x + leanX * 0.6 - dir * (16 + Math.cos(p.armBack) * 14),
+      backHandY: shoulderY + 18 + Math.sin(p.armBack) * 14,
+    };
   }
 
   function drawFighter(f) {
     const c = f.colors;
-    const dir = f.facing;
-    const pose = poseFor(f);
-    const cx = f.x;
-    const feetY = f.y + FIGHTER.height;
-    const hipY = feetY - 62 + pose.crouch;
-    const shoulderY = hipY - 44 + pose.bob * 0.4;
-    const headY = shoulderY - 26;
+    const p = pose(f);
+    const j = joints(f, p);
     ctx.save();
     // Shadow.
     ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
     ctx.beginPath();
-    ctx.ellipse(cx, feetY + 4, 46, 8, 0, 0, Math.PI * 2);
+    ctx.ellipse(f.x, j.feetY + 4, 46, 8, 0, 0, Math.PI * 2);
     ctx.fill();
-    if (pose.lying) {
+    if (p.down) {
       // Fallen flat: body along the ground, head to the facing side.
-      const y0 = feetY - 16;
+      const y0 = j.feetY - 16;
       ctx.fillStyle = c.dark;
-      roundedRect(ctx, cx - 66, y0 - 14, 132, 28, 14);
+      roundBox(ctx, f.x - 66, y0 - 14, 132, 28, 14);
       ctx.fill();
       ctx.fillStyle = c.skin;
       ctx.beginPath();
-      ctx.arc(cx + dir * 78, y0 - 2, 15, 0, Math.PI * 2);
+      ctx.arc(f.x + j.dir * 78, y0 - 2, 15, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = c.main;
-      ctx.fillRect(cx + dir * 66, y0 - 14, 10, 8);
+      ctx.fillRect(f.x + j.dir * 66, y0 - 14, 10, 8);
       ctx.restore();
       return;
     }
-    // Legs.
-    const hipX = cx;
-    const frontFootX = cx + dir * (26 + Math.sin(pose.frontLeg) * 22 + pose.legReach);
-    const backFootX = cx - dir * (24 + Math.sin(pose.backLeg) * 20);
-    const frontKneeX = cx + dir * (14 + Math.sin(pose.frontLeg) * 10 + pose.legReach * 0.5);
-    const backKneeX = cx - dir * (12 + Math.sin(pose.backLeg) * 8);
-    limb(hipX, hipY, backKneeX, hipY + 28, 13, c.dark);
-    limb(backKneeX, hipY + 28, backFootX, feetY, 13, c.dark);
-    limb(hipX, hipY, frontKneeX, hipY + 28, 13, c.main);
-    limb(frontKneeX, hipY + 28, frontFootX, feetY, 13, c.main);
-    // Torso.
-    const leanX = Math.sin(pose.lean) * 30;
+    // Legs: back leg first, then front leg.
+    limb(j.hipX, j.hipY, j.backKneeX, j.hipY + 28, 13, c.dark);
+    limb(j.backKneeX, j.hipY + 28, j.backFootX, j.feetY, 13, c.dark);
+    limb(j.hipX, j.hipY, j.frontKneeX, j.hipY + 28, 13, c.main);
+    limb(j.frontKneeX, j.hipY + 28, j.frontFootX, j.feetY, 13, c.main);
+    // Torso with belt.
     ctx.fillStyle = c.main;
-    roundedRect(ctx, cx - 20 + leanX * 0.4, shoulderY, 40, hipY - shoulderY + 6, 12);
+    roundBox(ctx, f.x - 20 + j.leanX * 0.4, j.shoulderY, 40, j.hipY - j.shoulderY + 6, 12);
     ctx.fill();
     ctx.fillStyle = c.dark;
-    ctx.fillRect(cx - 20 + leanX * 0.4, hipY - 8, 40, 8); // belt
+    ctx.fillRect(f.x - 20 + j.leanX * 0.4, j.hipY - 8, 40, 8);
     ctx.fillStyle = c.accent;
-    ctx.fillRect(cx - 4 + leanX * 0.4, hipY - 8, 8, 8); // belt knot
-    // Head.
-    const headX = cx + leanX;
+    ctx.fillRect(f.x - 4 + j.leanX * 0.4, j.hipY - 8, 8, 8);
+    // Head with hair and headband.
     ctx.fillStyle = c.skin;
     ctx.beginPath();
-    ctx.arc(headX, headY, 17, 0, Math.PI * 2);
+    ctx.arc(j.headX, j.headY, 17, 0, Math.PI * 2);
     ctx.fill();
-    // Hair / headband.
     ctx.fillStyle = c.dark;
     ctx.beginPath();
-    ctx.arc(headX, headY - 4, 17, Math.PI, Math.PI * 2);
+    ctx.arc(j.headX, j.headY - 4, 17, Math.PI, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = c.accent;
-    ctx.fillRect(headX - 17, headY - 8, 34, 5);
+    ctx.fillRect(j.headX - 17, j.headY - 8, 34, 5);
     // Eye on the facing side.
     ctx.fillStyle = '#1a1216';
     ctx.beginPath();
-    ctx.arc(headX + dir * 7, headY - 1, 2.4, 0, Math.PI * 2);
+    ctx.arc(j.headX + j.dir * 7, j.headY - 1, 2.4, 0, Math.PI * 2);
     ctx.fill();
-    // Arms.
-    const shoulderX = cx + leanX * 0.6;
-    const reach = pose.armReach;
-    const frontHandX = shoulderX + dir * (22 + Math.cos(pose.frontArm) * 18 + reach);
-    const frontHandY = shoulderY + 16 + Math.sin(pose.frontArm) * 18 - (pose.armUp ? 34 : 0);
-    const backHandX = shoulderX - dir * (16 + Math.cos(pose.backArm) * 14);
-    const backHandY = shoulderY + 18 + Math.sin(pose.backArm) * 14;
-    limb(shoulderX, shoulderY + 8, backHandX, backHandY, 11, c.dark);
-    limb(shoulderX, shoulderY + 8, frontHandX, frontHandY, 11, c.main);
-    // Gloves.
+    // Arms: back arm first, then front arm; gloves on both hands.
+    limb(j.shoulderX, j.shoulderY + 8, j.backHandX, j.backHandY, 11, c.dark);
+    limb(j.shoulderX, j.shoulderY + 8, j.frontHandX, j.frontHandY, 11, c.main);
     ctx.fillStyle = c.accent;
     ctx.beginPath();
-    ctx.arc(frontHandX, frontHandY, 9, 0, Math.PI * 2);
+    ctx.arc(j.frontHandX, j.frontHandY, 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(backHandX, backHandY, 9, 0, Math.PI * 2);
+    ctx.arc(j.backHandX, j.backHandY, 9, 0, Math.PI * 2);
     ctx.fill();
-    if (pose.cheer) {
-      label('★', headX + dir * 10, headY - 34, 22, PALETTE.gold, 'center');
+    if (p.cheer) {
+      writeText('★', j.headX + j.dir * 10, j.headY - 34, 22, PALETTE.gold, 'center');
     }
     // Hit flash.
     if (f.attackFlash > 0) {
       ctx.fillStyle = 'rgba(255, 233, 168, 0.35)';
       ctx.beginPath();
-      ctx.arc(cx, shoulderY + 20, 70, 0, Math.PI * 2);
+      ctx.arc(f.x, j.shoulderY + 20, 70, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -275,7 +294,9 @@ export function createRenderer(canvas) {
   }
 
   function hpColor(hp) {
-    return hp > 50 ? PALETTE.hpFull : hp > 25 ? PALETTE.hpMid : PALETTE.hpLow;
+    if (hp > 50) return PALETTE.hpFull;
+    if (hp > 25) return PALETTE.hpMid;
+    return PALETTE.hpLow;
   }
 
   function drawHud(state) {
@@ -283,94 +304,107 @@ export function createRenderer(canvas) {
     const y = 26;
     // Health bar backings.
     ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-    roundedRect(ctx, 28, y - 6, HP_BAR.width + 12, HP_BAR.height + 12, 8); ctx.fill();
-    roundedRect(ctx, FIELD.width - 28 - HP_BAR.width - 12, y - 6, HP_BAR.width + 12, HP_BAR.height + 12, 8); ctx.fill();
-    // P1 bar drains from the right edge.
+    roundBox(ctx, 28, y - 6, HP.width + 12, HP.height + 12, 8);
+    ctx.fill();
+    roundBox(ctx, FIELD.width - 28 - HP.width - 12, y - 6, HP.width + 12, HP.height + 12, 8);
+    ctx.fill();
+    // P1 bar drains from the right edge, P2 from the left.
     ctx.fillStyle = '#3a1520';
-    ctx.fillRect(34, y, HP_BAR.width, HP_BAR.height);
+    ctx.fillRect(34, y, HP.width, HP.height);
     ctx.fillStyle = hpColor(a.hp);
-    ctx.fillRect(34 + HP_BAR.width * (1 - a.hp / 100), y, HP_BAR.width * (a.hp / 100), HP_BAR.height);
-    // P2 bar drains from the left edge.
+    ctx.fillRect(34 + HP.width * (1 - a.hp / 100), y, HP.width * (a.hp / 100), HP.height);
     ctx.fillStyle = '#3a1520';
-    ctx.fillRect(FIELD.width - 34 - HP_BAR.width, y, HP_BAR.width, HP_BAR.height);
+    ctx.fillRect(FIELD.width - 34 - HP.width, y, HP.width, HP.height);
     ctx.fillStyle = hpColor(b.hp);
-    ctx.fillRect(FIELD.width - 34 - HP_BAR.width, y, HP_BAR.width * (b.hp / 100), HP_BAR.height);
-    // Names + round pips.
-    label('KIRA  ·  P1', 34, y - 12, 20, PALETTE.kira, 'left', 700);
-    label('VOLT  ·  P2', FIELD.width - 34, y - 12, 20, PALETTE.volt, 'right', 700);
+    ctx.fillRect(FIELD.width - 34 - HP.width, y, HP.width * (b.hp / 100), HP.height);
+    // Names and round pips.
+    writeText('KIRA  ·  P1', 34, y - 12, 20, PALETTE.kira, 'left', 700);
+    writeText('VOLT  ·  P2', FIELD.width - 34, y - 12, 20, PALETTE.volt, 'right', 700);
     for (let i = 0; i < 2; i += 1) {
       ctx.fillStyle = i < a.roundsWon ? PALETTE.gold : 'rgba(255,255,255,0.25)';
-      ctx.beginPath(); ctx.arc(40 + i * 22, y + HP_BAR.height + 22, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      ctx.arc(40 + i * 22, y + HP.height + 22, 7, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = i < b.roundsWon ? PALETTE.gold : 'rgba(255,255,255,0.25)';
-      ctx.beginPath(); ctx.arc(FIELD.width - 40 - i * 22, y + HP_BAR.height + 22, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      ctx.arc(FIELD.width - 40 - i * 22, y + HP.height + 22, 7, 0, Math.PI * 2);
+      ctx.fill();
     }
-    // Timer.
+    // Timer in a ring at the centre.
     const t = Math.max(0, Math.ceil(state.timer));
     ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-    ctx.beginPath(); ctx.arc(FIELD.width / 2, y + HP_BAR.height / 2, 34, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath();
+    ctx.arc(FIELD.width / 2, y + HP.height / 2, 34, 0, Math.PI * 2);
+    ctx.fill();
     ctx.strokeStyle = PALETTE.gold;
     ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(FIELD.width / 2, y + HP_BAR.height / 2, 34, 0, Math.PI * 2); ctx.stroke();
-    label(String(t), FIELD.width / 2, y + HP_BAR.height / 2 + 11, 30, PALETTE.text, 'center', 800);
-    // Meter bars (bottom corners, clear of the footer line).
+    ctx.beginPath();
+    ctx.arc(FIELD.width / 2, y + HP.height / 2, 34, 0, Math.PI * 2);
+    ctx.stroke();
+    writeText(String(t), FIELD.width / 2, y + HP.height / 2 + 11, 30, PALETTE.text, 'center', 800);
+    // Meter bars in the bottom corners, clear of the footer line.
     const my = FIELD.height - 46;
-    label('METER — fireball costs 30', 34, my - 8, 14, PALETTE.muted, 'left');
-    label('METER — fireball costs 30', FIELD.width - 34, my - 8, 14, PALETTE.muted, 'right');
+    writeText('METER — fireball costs 30', 34, my - 8, 14, PALETTE.muted, 'left');
+    writeText('METER — fireball costs 30', FIELD.width - 34, my - 8, 14, PALETTE.muted, 'right');
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    ctx.fillRect(34, my, METER_BAR.width, METER_BAR.height);
-    ctx.fillRect(FIELD.width - 34 - METER_BAR.width, my, METER_BAR.width, METER_BAR.height);
+    ctx.fillRect(34, my, METER.width, METER.height);
+    ctx.fillRect(FIELD.width - 34 - METER.width, my, METER.width, METER.height);
     ctx.fillStyle = PALETTE.meter;
-    ctx.fillRect(34, my, METER_BAR.width * (a.meter / 100), METER_BAR.height);
-    ctx.fillRect(FIELD.width - 34 - METER_BAR.width + METER_BAR.width * (1 - b.meter / 100), my, METER_BAR.width * (b.meter / 100), METER_BAR.height);
-    // Controls footer (one line, clear of the meter bars).
-    label('P1: A/D move · W jump · S block · F jab · G kick · H uppercut · J fireball    |    P2: ←/→ move · ↑ jump · ↓ block · , jab · . kick · / uppercut · Right Shift fireball', FIELD.width / 2, FIELD.height - 12, 13, PALETTE.muted, 'center');
+    ctx.fillRect(34, my, METER.width * (a.meter / 100), METER.height);
+    ctx.fillRect(FIELD.width - 34 - METER.width + METER.width * (1 - b.meter / 100), my, METER.width * (b.meter / 100), METER.height);
+    // Controls footer on one line.
+    writeText('P1: A/D move · W jump · S block · F jab · G kick · H uppercut · J fireball    |    P2: ←/→ move · ↑ jump · ↓ block · , jab · . kick · / uppercut · Right Shift fireball', FIELD.width / 2, FIELD.height - 12, 13, PALETTE.muted, 'center');
   }
 
-  function drawBanner(title, sub, big) {
+  /** A big centre banner with a title and an optional subtitle. */
+  function banner(title, sub, big) {
     ctx.fillStyle = 'rgba(10, 6, 12, 0.45)';
     ctx.fillRect(0, 250, FIELD.width, 150);
-    label(title, FIELD.width / 2, 330, big ? 84 : 64, PALETTE.gold, 'center', 900);
-    if (sub) label(sub, FIELD.width / 2, 372, 24, PALETTE.text, 'center');
+    writeText(title, FIELD.width / 2, 330, big ? 84 : 64, PALETTE.gold, 'center', 900);
+    if (sub) writeText(sub, FIELD.width / 2, 372, 24, PALETTE.text, 'center');
   }
 
-  function drawPanel(title, lines, prompt) {
+  /** A centred panel with a title, lines and an optional prompt. */
+  function panel(title, lines, prompt) {
     const width = 640;
     const height = 150 + lines.length * 32;
     const x = (FIELD.width - width) / 2;
     const y = (FIELD.height - height) / 2;
     ctx.fillStyle = PALETTE.panel;
-    roundedRect(ctx, x, y, width, height, 14);
+    roundBox(ctx, x, y, width, height, 14);
     ctx.fill();
     ctx.strokeStyle = PALETTE.gold;
     ctx.lineWidth = 2;
-    roundedRect(ctx, x, y, width, height, 14);
+    roundBox(ctx, x, y, width, height, 14);
     ctx.stroke();
-    label(title, FIELD.width / 2, y + 62, 52, PALETTE.gold, 'center', 900);
+    writeText(title, FIELD.width / 2, y + 62, 52, PALETTE.gold, 'center', 900);
     lines.forEach((line, i) => {
-      label(line.text, FIELD.width / 2, y + 108 + i * 32, line.size || 20, line.color || PALETTE.muted, 'center', line.weight);
+      writeText(line.text, FIELD.width / 2, y + 108 + i * 32, line.size || 20, line.color || PALETTE.muted, 'center', line.weight);
     });
-    if (prompt) label(prompt, FIELD.width / 2, y + height - 26, 20, PALETTE.gold, 'center');
+    if (prompt) writeText(prompt, FIELD.width / 2, y + height - 26, 20, PALETTE.gold, 'center');
   }
 
   function drawTitle(state, best) {
     // Title screen: fighters posed facing each other under the logo.
     const [a, b] = state.fighters;
-    label('EMBER CLASH', FIELD.width / 2, 128, 84, PALETTE.gold, 'center', 900);
-    label('a two-player fighting game', FIELD.width / 2, 168, 24, PALETTE.text, 'center');
-    label('KIRA', a.x, a.y - 24, 26, PALETTE.kira, 'center', 800);
-    label('VOLT', b.x, b.y - 24, 26, PALETTE.volt, 'center', 800);
+    writeText('EMBER CLASH', FIELD.width / 2, 128, 84, PALETTE.gold, 'center', 900);
+    writeText('a two-player fighting game', FIELD.width / 2, 168, 24, PALETTE.text, 'center');
+    writeText('KIRA', a.x, a.y - 24, 26, PALETTE.kira, 'center', 800);
+    writeText('VOLT', b.x, b.y - 24, 26, PALETTE.volt, 'center', 800);
     // Mode buttons (clickable; also keys 1 / 2).
-    const { width: bw, height: bh, y: by } = TITLE_BUTTON;
+    const { width: bw, height: bh, top: by } = BUTTONS;
     ctx.fillStyle = '#e5484d';
-    roundedRect(ctx, FIELD.width / 2 - bw - 16, by, bw, bh, 10); ctx.fill();
+    roundBox(ctx, FIELD.width / 2 - bw - 16, by, bw, bh, 10);
+    ctx.fill();
     ctx.fillStyle = '#3fa7ff';
-    roundedRect(ctx, FIELD.width / 2 + 16, by, bw, bh, 10); ctx.fill();
-    label('1 · TWO PLAYERS', FIELD.width / 2 - bw / 2 - 16, by + 41, 24, '#ffffff', 'center', 700);
-    label('2 · VS CPU', FIELD.width / 2 + bw / 2 + 16, by + 41, 24, '#ffffff', 'center', 700);
-    label('P1: A/D move · W jump · S block · F jab · G kick · H uppercut · J fireball', FIELD.width / 2, 580, 18, PALETTE.text, 'center');
-    label('P2: ←/→ move · ↑ jump · ↓ block · , jab · . kick · / uppercut · Right Shift fireball', FIELD.width / 2, 608, 18, PALETTE.text, 'center');
-    label('First to 2 rounds wins the match · 60 second rounds · block by holding away', FIELD.width / 2, 648, 16, PALETTE.muted, 'center');
-    if (best > 0) label(`Best match: ${best}`, FIELD.width / 2, 686, 16, PALETTE.muted, 'center');
+    roundBox(ctx, FIELD.width / 2 + 16, by, bw, bh, 10);
+    ctx.fill();
+    writeText('1 · TWO PLAYERS', FIELD.width / 2 - bw / 2 - 16, by + 41, 24, '#ffffff', 'center', 700);
+    writeText('2 · VS CPU', FIELD.width / 2 + bw / 2 + 16, by + 41, 24, '#ffffff', 'center', 700);
+    writeText('P1: A/D move · W jump · S block · F jab · G kick · H uppercut · J fireball', FIELD.width / 2, 580, 18, PALETTE.text, 'center');
+    writeText('P2: ←/→ move · ↑ jump · ↓ block · , jab · . kick · / uppercut · Right Shift fireball', FIELD.width / 2, 608, 18, PALETTE.text, 'center');
+    writeText('First to 2 rounds wins the match · 60 second rounds · block by holding away', FIELD.width / 2, 648, 16, PALETTE.muted, 'center');
+    if (best > 0) writeText(`Best match: ${best}`, FIELD.width / 2, 686, 16, PALETTE.muted, 'center');
   }
 
   function drawRangeGuide(state) {
@@ -382,31 +416,29 @@ export function createRenderer(canvas) {
     ctx.save();
     ctx.setLineDash([8, 6]);
     ctx.lineWidth = 3;
-    ctx.strokeStyle = '#ffb03a';
-    ctx.beginPath();
-    ctx.moveTo(front, gy);
-    ctx.lineTo(front + a.facing * MOVES.jab.reach, gy);
-    ctx.stroke();
-    ctx.strokeStyle = '#7ef0e0';
-    ctx.beginPath();
-    ctx.moveTo(front, gy + 12);
-    ctx.lineTo(front + a.facing * MOVES.kick.reach, gy + 12);
-    ctx.stroke();
+    const reachLine = (reach, y, color) => {
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(front, y);
+      ctx.lineTo(front + a.facing * reach, y);
+      ctx.stroke();
+    };
+    reachLine(MOVES.jab.reach, gy, '#ffb03a');
+    reachLine(MOVES.kick.reach, gy + 12, '#7ef0e0');
     ctx.setLineDash([]);
     ctx.lineWidth = 3;
-    ctx.strokeStyle = '#ffb03a';
-    ctx.beginPath();
-    ctx.moveTo(front + a.facing * MOVES.jab.reach, gy - 6);
-    ctx.lineTo(front + a.facing * MOVES.jab.reach, gy + 6);
-    ctx.stroke();
-    ctx.strokeStyle = '#7ef0e0';
-    ctx.beginPath();
-    ctx.moveTo(front + a.facing * MOVES.kick.reach, gy + 6);
-    ctx.lineTo(front + a.facing * MOVES.kick.reach, gy + 18);
-    ctx.stroke();
-    label('JAB reach 84', front + a.facing * MOVES.jab.reach, gy - 14, 16, '#ffb03a', 'center', 700);
-    label('KICK reach 138', front + a.facing * MOVES.kick.reach, gy + 34, 16, '#7ef0e0', 'center', 700);
-    label('FIREBALL crosses the whole arena', FIELD.width / 2, 120, 18, PALETTE.text, 'center', 700);
+    const endTick = (reach, y0, y1, color) => {
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(front + a.facing * reach, y0);
+      ctx.lineTo(front + a.facing * reach, y1);
+      ctx.stroke();
+    };
+    endTick(MOVES.jab.reach, gy - 6, gy + 6, '#ffb03a');
+    endTick(MOVES.kick.reach, gy + 6, gy + 18, '#7ef0e0');
+    writeText('JAB reach 84', front + a.facing * MOVES.jab.reach, gy - 14, 16, '#ffb03a', 'center', 700);
+    writeText('KICK reach 138', front + a.facing * MOVES.kick.reach, gy + 34, 16, '#7ef0e0', 'center', 700);
+    writeText('FIREBALL crosses the whole arena', FIELD.width / 2, 120, 18, PALETTE.text, 'center', 700);
     ctx.restore();
   }
 
@@ -429,19 +461,19 @@ export function createRenderer(canvas) {
     for (const f of state.fighters) drawFighter(f);
     drawParticles(state.particles);
     if (overlay === 'moves') drawRangeGuide(state);
-    if (state.phase === PHASE_INTRO) drawBanner(state.banner, state.bannerSub, false);
+    if (state.phase === PHASE_INTRO) banner(state.banner, state.bannerSub, false);
     else if (state.phase === PHASE_FIGHT && state.phaseTime < 0.7 && state.banner === 'FIGHT!') {
-      drawBanner('FIGHT!', '', true);
-    } else if (state.phase === PHASE_ROUND_END) drawBanner(state.banner, state.bannerSub, true);
+      banner('FIGHT!', '', true);
+    } else if (state.phase === PHASE_ROUND_END) banner(state.banner, state.bannerSub, true);
     else if (state.phase === PHASE_MATCH_END) {
-      drawBanner(state.banner, state.bannerSub, true);
-      label('Press Space or click for a rematch', FIELD.width / 2, 420, 22, PALETTE.text, 'center');
+      banner(state.banner, state.bannerSub, true);
+      writeText('Press Space or click for a rematch', FIELD.width / 2, 420, 22, PALETTE.text, 'center');
     }
     if (screen === SCREEN_PAUSED) {
-      drawPanel('Paused', [{ text: 'The fighters wait for you.' }], 'Press P to resume');
+      panel('Paused', [{ text: 'The fighters wait for you.' }], 'Press P to resume');
     } else if (screen === SCREEN_OVER) {
       const winner = state.fighters[state.matchWinner];
-      drawPanel(`${winner ? winner.name : ''} wins the match`, [
+      panel(`${winner ? winner.name : ''} wins the match`, [
         { text: `Rounds: KIRA ${state.fighters[0].roundsWon} — ${state.fighters[1].roundsWon} VOLT`, color: PALETTE.text },
         { text: 'Rematch or pick a new mode from the title screen.', size: 18 },
       ], 'Press Space for a rematch');
@@ -450,7 +482,7 @@ export function createRenderer(canvas) {
 
   /** Title-screen button hit test in 1280x720 logical coordinates. Returns '2p' | 'cpu' | null. */
   function titleButtonAt(x, y) {
-    const { width: bw, height: bh, y: by } = TITLE_BUTTON;
+    const { width: bw, height: bh, top: by } = BUTTONS;
     if (y >= by && y <= by + bh) {
       if (x >= FIELD.width / 2 - bw - 16 && x <= FIELD.width / 2 - 16) return '2p';
       if (x >= FIELD.width / 2 + 16 && x <= FIELD.width / 2 + bw + 16) return 'cpu';

@@ -1,7 +1,7 @@
 // The match: two fighters, rounds, the timer, projectiles, hit sparks
-// and the CPU opponent. step() advances one fixed step and returns events
-// as bit flags, so the caller can react (sound, announcements) without the
-// world knowing about screens.
+// and the CPU opponent. step() advances one fixed step and returns event
+// flags, so the caller can react (sound, announcements) without the world
+// knowing about screens.
 import { FIELD, FIGHTER, MOVES, PROJECTILE, ROUND_SECONDS, ROUNDS_TO_WIN, STEP } from './config.js';
 import { createFighter, STATE_KO } from './fighter.js';
 
@@ -17,51 +17,62 @@ export const PHASE_FIGHT = 'fight';
 export const PHASE_ROUND_END = 'roundEnd';
 export const PHASE_MATCH_END = 'matchEnd';
 
+/** Seconds the "ROUND 1" banner shows before the fight starts. */
 const INTRO_SECONDS = 1.6;
+
+/** Seconds the "K.O.!" banner shows before the next round. */
 const ROUND_END_SECONDS = 2.2;
 
-function boxesOverlap(a, b) {
-  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+/** Do two axis-aligned boxes overlap? */
+function rectsHit(a, b) {
+  const xOverlap = a.x < b.x + b.width && a.x + a.width > b.x;
+  const yOverlap = a.y < b.y + b.height && a.y + a.height > b.y;
+  return xOverlap && yOverlap;
 }
 
-/** A simple CPU brain: walk in, strike in range, block sometimes, jump fireballs. */
+/**
+ * A simple CPU brain: walk in, strike when in range, block when the foe
+ * winds up, jump fireballs. It rethinks every tenth of a second or so.
+ */
 function createBrain(random, self, foe) {
   let think = 0;
   let plan = { dir: 0, jump: false, block: false, presses: [] };
+  function rethink() {
+    const gap = foe.x - self.x;
+    const dist = Math.abs(gap);
+    const toward = gap > 0 ? 1 : -1;
+    const next = { dir: 0, jump: false, block: false, presses: [] };
+    if (self.onGround && random() < 0.3) next.jump = true;
+    if (dist > MOVES.kick.reach) {
+      next.dir = toward;
+      if (dist > 420 && random() < 0.25) next.presses.push('fireball');
+    } else {
+      const roll = random();
+      if (dist > MOVES.jab.reach) {
+        next.dir = random() < 0.4 ? toward : 0;
+        if (roll < 0.45) next.presses.push('kick');
+        else if (roll < 0.65) next.presses.push('jab');
+        else if (roll < 0.75) next.presses.push('uppercut');
+      } else if (roll < 0.4) next.presses.push('jab');
+      else if (roll < 0.6) next.presses.push('kick');
+      else if (roll < 0.72) next.presses.push('uppercut');
+      else if (roll < 0.8) next.presses.push('fireball');
+    }
+    // Sometimes hold block when the foe is winding up an attack.
+    if (foe.state === 'attack' && dist < 200 && random() < 0.5) {
+      next.block = true;
+      next.dir = -toward;
+      next.presses = [];
+    }
+    if (random() < 0.12) next.dir = -toward; // spacing step back
+    return next;
+  }
   return {
     decide(dt) {
       think -= dt;
       if (think > 0) return plan;
       think = 0.12 + random() * 0.18;
-      const gap = foe.x - self.x;
-      const dist = Math.abs(gap);
-      const toward = gap > 0 ? 1 : -1;
-      plan = { dir: 0, jump: false, block: false, presses: [] };
-      // Jump a fireball that is about to arrive.
-      if (self.onGround && random() < 0.3) plan.jump = true;
-      if (dist > MOVES.kick.reach) {
-        plan.dir = toward;
-        if (dist > 420 && random() < 0.25) plan.presses.push('fireball');
-      } else if (dist > MOVES.jab.reach) {
-        plan.dir = random() < 0.4 ? toward : 0;
-        const roll = random();
-        if (roll < 0.45) plan.presses.push('kick');
-        else if (roll < 0.65) plan.presses.push('jab');
-        else if (roll < 0.75) plan.presses.push('uppercut');
-      } else {
-        const roll = random();
-        if (roll < 0.4) plan.presses.push('jab');
-        else if (roll < 0.6) plan.presses.push('kick');
-        else if (roll < 0.72) plan.presses.push('uppercut');
-        else if (roll < 0.8) plan.presses.push('fireball');
-      }
-      // Sometimes hold block when the foe is winding up an attack.
-      if (foe.state === 'attack' && dist < 200 && random() < 0.5) {
-        plan.block = true;
-        plan.dir = -toward;
-        plan.presses = [];
-      }
-      if (random() < 0.12) plan.dir = -toward; // spacing step back
+      plan = rethink();
       return plan;
     },
   };
@@ -91,36 +102,43 @@ export function createWorld(random) {
     bannerSub: '',
   };
 
+  /** Put both fighters back at their starting marks for a round. */
+  function placeFighters() {
+    for (const f of fighters) f.resetRound(f.index === 0 ? 380 : 900);
+  }
+
+  function beginBanner() {
+    state.banner = `ROUND ${state.round}`;
+    state.bannerSub = 'First to 2 rounds takes the match';
+  }
+
   function resetMatch(mode) {
     state.mode = mode;
     state.round = 1;
     state.matchWinner = -1;
     state.roundWinner = -1;
-    for (const f of fighters) {
-      f.roundsWon = 0;
-      f.resetRound(f.index === 0 ? 380 : 900);
-    }
+    for (const f of fighters) f.roundsWon = 0;
+    placeFighters();
     projectiles.length = 0;
     particles.length = 0;
     state.phase = PHASE_INTRO;
     state.phaseTime = 0;
     state.timer = ROUND_SECONDS;
-    state.banner = `ROUND ${state.round}`;
-    state.bannerSub = 'First to 2 rounds takes the match';
+    beginBanner();
   }
 
   function startRound() {
-    for (const f of fighters) f.resetRound(f.index === 0 ? 380 : 900);
+    placeFighters();
     projectiles.length = 0;
     state.phase = PHASE_INTRO;
     state.phaseTime = 0;
     state.timer = ROUND_SECONDS;
     state.roundWinner = -1;
-    state.banner = `ROUND ${state.round}`;
-    state.bannerSub = 'First to 2 rounds takes the match';
+    beginBanner();
   }
 
-  function spawnSparks(x, y, color, count, speed) {
+  /** Burst of particles at (x, y) in one colour. */
+  function burst(x, y, color, count, speed) {
     for (let i = 0; i < count; i += 1) {
       const angle = random() * Math.PI * 2;
       const v = speed * (0.4 + random() * 0.8);
@@ -136,7 +154,7 @@ export function createWorld(random) {
     }
   }
 
-  function spawnFireball(owner) {
+  function launchFireball(owner) {
     const dir = owner.facing;
     projectiles.push({
       owner: owner.index,
@@ -170,8 +188,8 @@ export function createWorld(random) {
     state.bannerSub = 'Press Space or click for a rematch';
   }
 
-  /** Resolve one attack's live hitbox against the other fighter. */
-  function resolveAttacks() {
+  /** Test every live attack hitbox against the other fighter. */
+  function testMelee() {
     let events = 0;
     for (let i = 0; i < 2; i += 1) {
       const attacker = fighters[i];
@@ -179,8 +197,7 @@ export function createWorld(random) {
       if (attacker.state !== 'attack' || !attacker.move || attacker.hasHit) continue;
       const box = attacker.attackBox();
       if (!box) continue;
-      const hurt = defender.hurtBox();
-      if (!boxesOverlap(box, hurt)) continue;
+      if (!rectsHit(box, defender.hurtBox())) continue;
       attacker.hasHit = true;
       attacker.attackFlash = 0.12;
       const result = defender.takeHit(attacker.move, attacker.x);
@@ -190,18 +207,20 @@ export function createWorld(random) {
       const hitY = defender.y + 70;
       if (result.blocked) {
         events |= EVENT_BLOCK;
-        spawnSparks(hitX, hitY, '#9fb7d8', 8, 220);
+        burst(hitX, hitY, '#9fb7d8', 8, 220);
       } else {
         events |= EVENT_HIT;
-        spawnSparks(hitX, hitY, '#ffe9a8', 16, 380);
-        state.shake = attacker.move === 'kick' || attacker.move === 'uppercut' ? 9 : 5;
+        burst(hitX, hitY, '#ffe9a8', 16, 380);
+        const heavy = attacker.move === 'kick' || attacker.move === 'uppercut';
+        state.shake = heavy ? 9 : 5;
         if (defender.hp <= 0) events |= EVENT_KO;
       }
     }
     return events;
   }
 
-  function resolveProjectiles(dt) {
+  /** Move every fireball and test it against the fighter it can hit. */
+  function testFireballs(dt) {
     let events = 0;
     for (let i = projectiles.length - 1; i >= 0; i -= 1) {
       const p = projectiles[i];
@@ -212,22 +231,48 @@ export function createWorld(random) {
         continue;
       }
       const defender = fighters[1 - p.owner];
-      const hurt = defender.hurtBox();
       const box = { x: p.x - p.radius, y: p.y - p.radius, width: p.radius * 2, height: p.radius * 2 };
-      if (!boxesOverlap(box, hurt)) continue;
+      if (!rectsHit(box, defender.hurtBox())) continue;
       projectiles.splice(i, 1);
       const result = defender.takeHit('fireball', p.x - Math.sign(p.vx) * 100);
       if (result.blocked) {
         events |= EVENT_BLOCK;
-        spawnSparks(p.x, p.y, '#9fb7d8', 8, 220);
+        burst(p.x, p.y, '#9fb7d8', 8, 220);
       } else {
         events |= EVENT_HIT;
-        spawnSparks(p.x, p.y, '#ffe9a8', 14, 340);
+        burst(p.x, p.y, '#ffe9a8', 14, 340);
         state.shake = 6;
         if (defender.hp <= 0) events |= EVENT_KO;
       }
     }
     return events;
+  }
+
+  /** Age and move particles; drop the dead ones. */
+  function ageParticles(dt) {
+    for (let i = particles.length - 1; i >= 0; i -= 1) {
+      const p = particles[i];
+      p.age += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 900 * dt;
+      if (p.age >= p.life) particles.splice(i, 1);
+    }
+  }
+
+  /** Face each other, and keep the fighters from walking through each other. */
+  function separate() {
+    const [a, b] = fighters;
+    if (a.state !== 'ko' && b.state !== 'ko') {
+      a.facing = a.x < b.x ? 1 : -1;
+      b.facing = b.x < a.x ? 1 : -1;
+    }
+    const minGap = FIGHTER.width - 6;
+    if (Math.abs(a.x - b.x) < minGap && a.onGround && b.onGround) {
+      const mid = (a.x + b.x) / 2;
+      a.x = mid - minGap / 2;
+      b.x = mid + minGap / 2;
+    }
   }
 
   /**
@@ -238,15 +283,7 @@ export function createWorld(random) {
     let events = 0;
     state.phaseTime += dt;
     if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 40);
-
-    for (let i = particles.length - 1; i >= 0; i -= 1) {
-      const p = particles[i];
-      p.age += dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += 900 * dt;
-      if (p.age >= p.life) particles.splice(i, 1);
-    }
+    ageParticles(dt);
 
     if (state.phase === PHASE_INTRO) {
       if (state.phaseTime >= INTRO_SECONDS) {
@@ -273,18 +310,7 @@ export function createWorld(random) {
     // PHASE_FIGHT
     state.timer -= dt;
     const [a, b] = fighters;
-    // Face each other while both standing.
-    if (a.state !== 'ko' && b.state !== 'ko') {
-      a.facing = a.x < b.x ? 1 : -1;
-      b.facing = b.x < a.x ? 1 : -1;
-    }
-    // Keep the fighters from walking through each other.
-    const minGap = FIGHTER.width - 6;
-    if (Math.abs(a.x - b.x) < minGap && a.onGround && b.onGround) {
-      const mid = (a.x + b.x) / 2;
-      a.x = mid - minGap / 2;
-      b.x = mid + minGap / 2;
-    }
+    separate();
 
     const p1 = controls ? controls[0] : { dir: 0, jump: false, block: false, presses: [] };
     let p2 = controls ? controls[1] : { dir: 0, jump: false, block: false, presses: [] };
@@ -292,20 +318,21 @@ export function createWorld(random) {
 
     const born1 = a.step(dt, p1);
     const born2 = b.step(dt, p2);
-    if (born1 === 'fireball') { spawnFireball(a); events |= EVENT_FIREBALL; }
-    if (born2 === 'fireball') { spawnFireball(b); events |= EVENT_FIREBALL; }
+    if (born1 === 'fireball') { launchFireball(a); events |= EVENT_FIREBALL; }
+    if (born2 === 'fireball') { launchFireball(b); events |= EVENT_FIREBALL; }
 
-    events |= resolveAttacks();
-    events |= resolveProjectiles(dt);
+    events |= testMelee();
+    events |= testFireballs(dt);
 
     if (events & EVENT_KO) {
-      const winner = a.hp <= 0 ? 1 : 0;
-      endRound(winner, 'ko');
+      endRound(a.hp <= 0 ? 1 : 0, 'ko');
       return events;
     }
     if (state.timer <= 0) {
       state.timer = 0;
-      const winner = a.hp === b.hp ? (a.meter >= b.meter ? 0 : 1) : (a.hp > b.hp ? 0 : 1);
+      let winner;
+      if (a.hp === b.hp) winner = a.meter >= b.meter ? 0 : 1;
+      else winner = a.hp > b.hp ? 0 : 1;
       endRound(winner, 'time');
       return events;
     }

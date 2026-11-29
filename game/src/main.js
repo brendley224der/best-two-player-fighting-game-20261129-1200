@@ -62,48 +62,51 @@ function runGame() {
   let best = readBest();
   let accumulator = 0;
   let last = performance.now();
-  const input = createInput(canvas, (px, py) => {
-    if (screen !== SCREEN_TITLE) return false;
-    const logical = renderer.toLogical(px, py);
-    const mode = renderer.titleButtonAt(logical.x, logical.y);
-    if (!mode) return false;
-    audio.unlock();
-    world.resetMatch(mode);
-    screen = SCREEN_PLAY;
-    announce(mode === 'cpu' ? 'You are KIRA. Beat VOLT, the CPU.' : 'Two players. KIRA versus VOLT.');
-    return true;
-  });
 
   function announce(message) {
     status.textContent = message;
   }
 
-  function startMatch(mode) {
+  function beginMatch(mode) {
     audio.unlock();
     world.resetMatch(mode);
     screen = SCREEN_PLAY;
     announce(mode === 'cpu' ? 'You are KIRA. Beat VOLT, the CPU.' : 'Two players. KIRA versus VOLT.');
   }
 
-  function endMatch() {
+  function finishMatch() {
     screen = SCREEN_OVER;
     const winner = world.state.fighters[world.state.matchWinner];
-    if (winner) {
-      const score = winner.roundsWon;
-      if (score > best) {
-        best = score;
-        saveBest(best);
-      }
-      announce(`${winner.name} wins the match, ${world.state.fighters[0].roundsWon} rounds to ${world.state.fighters[1].roundsWon}.`);
+    if (!winner) return;
+    const score = winner.roundsWon;
+    if (score > best) {
+      best = score;
+      saveBest(best);
     }
+    announce(`${winner.name} wins the match, ${world.state.fighters[0].roundsWon} rounds to ${world.state.fighters[1].roundsWon}.`);
   }
 
-  function handleActions() {
+  const input = createInput(canvas, (px, py) => {
+    if (screen !== SCREEN_TITLE) return false;
+    const logical = renderer.toLogical(px, py);
+    const mode = renderer.titleButtonAt(logical.x, logical.y);
+    if (!mode) return false;
+    beginMatch(mode);
+    return true;
+  });
+
+  function reactToActions() {
     const actions = input.takeActions();
-    if (actions & ACTION_MODE_2P && screen === SCREEN_TITLE) { startMatch('2p'); return; }
-    if (actions & ACTION_MODE_CPU && screen === SCREEN_TITLE) { startMatch('cpu'); return; }
-    if (actions & ACTION_CONFIRM && screen === SCREEN_TITLE) { startMatch('2p'); return; }
-    if (actions & ACTION_CONFIRM && screen === SCREEN_OVER) { startMatch(world.state.mode); return; }
+    if (screen === SCREEN_TITLE) {
+      if (actions & ACTION_MODE_2P) beginMatch('2p');
+      else if (actions & ACTION_MODE_CPU) beginMatch('cpu');
+      else if (actions & ACTION_CONFIRM) beginMatch('2p');
+      return;
+    }
+    if (screen === SCREEN_OVER && (actions & ACTION_CONFIRM)) {
+      beginMatch(world.state.mode);
+      return;
+    }
     if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
       screen = SCREEN_PAUSED;
       announce('Paused.');
@@ -113,7 +116,7 @@ function runGame() {
     }
   }
 
-  function playSounds(events) {
+  function soundFor(events) {
     if (events & EVENT_HIT) audio.hit();
     if (events & EVENT_BLOCK) audio.block();
     if (events & EVENT_FIREBALL) audio.fireball();
@@ -121,34 +124,29 @@ function runGame() {
     if (events & EVENT_ROUND) audio.round();
   }
 
-  function step() {
+  function advance() {
     if (screen !== SCREEN_PLAY) return;
+    // takePresses is consumed once per step: read it here, then split it.
     const presses = input.takePresses();
-    const p1 = {
-      dir: input.direction(0),
-      jump: input.jumpHeld(0),
-      block: input.blockHeld(0),
-      presses: presses.filter((p) => p.player === 0).map((p) => p.move),
-    };
-    const p2 = {
-      dir: input.direction(1),
-      jump: input.jumpHeld(1),
-      block: input.blockHeld(1),
-      presses: presses.filter((p) => p.player === 1).map((p) => p.move),
-    };
-    const events = world.step(STEP, [p1, p2]);
-    playSounds(events);
-    if (world.state.phase === PHASE_MATCH_END && screen === SCREEN_PLAY) endMatch();
+    const split = (player) => ({
+      dir: input.direction(player),
+      jump: input.jumpHeld(player),
+      block: input.blockHeld(player),
+      presses: presses.filter((p) => p.player === player).map((p) => p.move),
+    });
+    const events = world.step(STEP, [split(0), split(1)]);
+    soundFor(events);
+    if (world.state.phase === PHASE_MATCH_END && screen === SCREEN_PLAY) finishMatch();
   }
 
-  function frame(now) {
-    requestAnimationFrame(frame);
+  function onFrame(now) {
+    requestAnimationFrame(onFrame);
     accumulator += Math.min((now - last) / 1000, MAX_FRAME);
     last = now;
-    handleActions();
+    reactToActions();
     if (screen === SCREEN_PLAY) {
       while (accumulator >= STEP && screen === SCREEN_PLAY) {
-        step();
+        advance();
         accumulator -= STEP;
       }
     } else {
@@ -174,7 +172,7 @@ function runGame() {
   });
 
   announce('Ember Clash. Two players on one keyboard, or against the CPU. Press 1 or 2, or click a button.');
-  requestAnimationFrame(frame);
+  requestAnimationFrame(onFrame);
 }
 
 if (shot) runShot(shot);
